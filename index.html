@@ -520,6 +520,7 @@
   <div class="tabpanel active" id="tab-field">
     <div id="sectorBanner" class="sector-banner hidden"></div>
     <div id="npcCardWrap"></div>
+    <div id="patrolCardWrap"></div>
     <div id="cacheCardWrap"></div>
     <div class="grid-2col">
       <div class="panel panel-map">
@@ -691,7 +692,7 @@
       <div class="bar-track"><div class="bar-fill hp" id="pHpBar"></div><div class="bar-num" id="pHpNum"></div></div>
     </div>
     <div class="stat-row">
-      <div class="stat-label">Z-HP</div>
+      <div class="stat-label" id="foeHpLabel">Z-HP</div>
       <div class="bar-track"><div class="bar-fill zhp" id="zHpBar"></div><div class="bar-num" id="zHpNum"></div></div>
     </div>
     <div class="stat-row hidden" id="companionRow">
@@ -797,7 +798,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const CREATION_POOL = 5;
   const EQUIP_SLOTS = ["head", "torso", "hands", "pants", "feet"];
   const SLOT_LABELS = { head: "HEAD", torso: "TORSO", hands: "HANDS", pants: "PANTS", feet: "FEET" };
-  const MAX_ROSTER = 5;
+  const MAX_ROSTER = 5;   // base squad cap; the Bunkhouse raises it to BUNKHOUSE_ROSTER (see rosterCap)
 
   const BARE_FISTS = { category: "Weapons", kind: "melee", damage: 8, accuracy: 20 };
 
@@ -1114,7 +1115,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const FACTION_BUY_MULT = { Hostile: 1, Wary: 1.25, Neutral: 1, Friendly: 0.9, Allied: 0.8 };
   const FACTION_STATE_COLOR = { Hostile: "var(--blood)", Wary: "var(--amber)", Neutral: "var(--text-dim)", Friendly: "var(--cyan)", Allied: "var(--toxic)" };
   const FACTION_HQ_DIST_MIN = 8, FACTION_HQ_DIST_SPAN = 8;    // HQs sit 8-15 steps out
-  const FACTION_TERRITORY = 2;                                 // Manhattan radius around the HQ
+  const FACTION_TERRITORY = 2;                                 // starting Manhattan radius around the HQ (grows to FACTION_RADIUS_MAX)
   const FACTION_BOUNTY_RANGE = 4;                              // faction bounty kills count within this distance of the HQ
   const FACTION_JOB_GAIN_MIN = 8, FACTION_JOB_GAIN_SPAN = 5;  // +8 to +12 per job
   const FACTION_JOB_CHANCE = 0.6;
@@ -1122,6 +1123,21 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const FACTION_SPEND_PER_POINT = 50, FACTION_GIFT_PER_POINT = 25, FACTION_HOURLY_CAP = 5, FACTION_WINDOW_MS = 3600000;
   const FACTION_CLAIM_PENALTY = 15;
   const FACTION_RUMOUR_CHANCE = 0.10;
+  // Phase 2a: patrols, armed humans, territory growth, Bunkhouse.
+  const PATROL_CHANCE = 0.12, PATROL_REACH = 2;                // per move, in territory or within 2 of it
+  const PATROL_MIN = 2, PATROL_SPAN = 3;                       // 2-4 members
+  const PATROL_HP_PER_LEVEL = 20;
+  const SHOOTER_HOLD = 2;                                      // shooters stop this far out while they have ammo
+  const SHOOTER_SPEED = 2;
+  const SHOOTER_HIT_BASE = 62, SHOOTER_HIT_PER_LEVEL = 3, SHOOTER_DODGE_PER_AGI = 2, SHOOTER_HIT_MIN = 15, SHOOTER_HIT_MAX = 80;
+  const SHOOTER_DMG_PER_LEVEL = 13, SHOOTER_ARMOR_SHARE = 0.4;  // bullets: 40% of your armor counts
+  const SHOOTER_AMMO_BASE = 6;                                 // + level/2 shots before they charge
+  const PATROL_NEXT_SHOOTER_DIST = 4, PATROL_NEXT_MELEE_DIST = 3;   // later patrol members start this close
+  const PATROL_TOLL_PER_DANGER = 10, PATROL_RUMOUR_CHANCE = 0.30, PATROL_ESCORT_MOVES = 3;
+  const PATROL_KILL_PENALTY = 10, PATROL_RIVAL_BONUS = 3, PATROL_LOOT_ITEM_CHANCE = 0.30;
+  const FACTION_RADIUS_MAX = 4, FACTION_GROW_MS = 45 * 60000;
+  const BUNKHOUSE_ROSTER = 7;
+  const FACTION_MEMBER = { authority: "Authority trooper", union: "Union guard", jackals: "Jackal raider", bloom: "Bloom warden" };
 
   const RECIPES = [
     { id: "craft_bandage", name: "Bandage", inputs: { "Cloth Strips": 2 }, output: { name: "Bandage", qty: 1 }, timeMs: 15000 },
@@ -1143,8 +1159,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     { id: "garden",  name: "Garden",         cost: { scrap: 10, cash: 20 }, timeMs: 20000, desc: "Grows 1 Canned Food/min" },
     { id: "gym",     name: "Gym",            cost: { scrap: 15, cash: 25 }, timeMs: 25000, desc: "+5 max stamina" },
     { id: "workshop",name: "Workshop",       cost: { scrap: 20, cash: 35 }, timeMs: 30000, desc: "-30% crafting time" },
-    { id: "lab",     name: "Lab",            cost: { scrap: 30, cash: 80 }, timeMs: 45000, desc: "Decode Research Fragments into Patient Zero's location" }
+    { id: "lab",     name: "Lab",            cost: { scrap: 30, cash: 80 }, timeMs: 45000, desc: "Decode Research Fragments into Patient Zero's location" },
+    { id: "bunkhouse", name: "Bunkhouse",    cost: { scrap: 40, cash: 150 }, timeMs: 60000, desc: "Bunks for two more: squad cap 5 \u2192 7", minLevel: 8, extra: true }
   ];
+  function rosterCap(st) { st = st || s; return st.builtRooms && st.builtRooms.has && st.builtRooms.has("bunkhouse") ? BUNKHOUSE_ROSTER : MAX_ROSTER; }
 
   const SHOP_STOCK_POOL = [
     { name: "Bandage", price: 15 }, { name: "Medkit", price: 40 }, { name: "Ammo", price: 18, qty: 10 },
@@ -1216,7 +1234,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     { id: "critical_thinker", name: "Critical Thinker", desc: "Land a critical hit.", bonus: "+1 LCK", check: s => s.hasCrit },
     { id: "ghost", name: "Ghost", desc: "Successfully flee 5 times.", bonus: "+1 AGI", check: s => s.fleeSuccesses >= 5 },
     { id: "entrepreneur", name: "Entrepreneur", desc: "Earn $500 in lifetime cash.", bonus: "+1 LCK", check: s => s.totalCashEarned >= 500 },
-    { id: "home_improvement", name: "Home Improvement", desc: "Build every Safehouse room.", bonus: "+1 END", check: s => ROOMS.every(r => s.builtRooms.has(r.id)) },
+    { id: "home_improvement", name: "Home Improvement", desc: "Build every Safehouse room.", bonus: "+1 END", check: s => ROOMS.filter(r => !r.extra).every(r => s.builtRooms.has(r.id)) },
     { id: "renaissance_survivor", name: "Renaissance Survivor", desc: "Craft every known recipe at least once.", bonus: "+1 PER", check: s => RECIPES.every(r => s.craftedRecipes.has(r.id)) },
     { id: "made_a_friend", name: "Made a Friend", desc: "Recruit a companion.", bonus: "+1 PER", check: s => s.companionEverRecruited },
     { id: "fortress", name: "Fortress", desc: "Max out the Safehouse barricade.", bonus: "+1 END", check: s => s.barricadeLevel >= 5 },
@@ -1780,7 +1798,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   // Which zombie type this fight shows. Stable for the whole fight: it depends only on where the fight
   // started, the zombie's level and whether more are queued, never on HP or distance.
   function enemyArtKey(c) {
-    if (!c || c.isTraitor) return null;
+    if (!c || c.isTraitor || c.patrol) return null;
     if (c.isBoss) return "patient_zero";
     if (c.queue && c.queue.length > 0) return "horde";
     const lvl = Number(c.level) || 1;
@@ -2114,7 +2132,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       kills: 0, turns: 0, dead: false, deathCount: 0,
       combat: null,
       roster: [], companionEverRecruited: false,
-      pendingNpc: null,
+      pendingNpc: null, pendingPatrol: null, escortMoves: 0, patrolKills: 0,
       fleeSuccesses: 0, hasCrit: false, hadCloseCallWin: false,
       questStage: "none", patientZeroCoords: null,
       achievements: new Set(),
@@ -2307,11 +2325,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         addLog(`Barricade reinforced to Level ${s.barricadeLevel} (+${DEFENSE_PER_BARRICADE_LEVEL} Defense). +${buildXp} XP.`, "build");
       } else if (s.buildQueue.kind === "claim") {
         const key = `${s.buildQueue.x},${s.buildQueue.y}`;
+        const claimFac = factionTerritoryAt(s.buildQueue.x, s.buildQueue.y);   // before the claim: claimed blocks leave territory
         s.claimedBlocks[key] = { postedCompanionId: null };
         const buildXp = Math.max(5, Math.round(claimCost().timeMs / 1500));
         gainXp(buildXp);
         addLog(`Sector [${key}] claimed. The compound grows. +${buildXp} XP.`, "build");
-        const claimFac = factionTerritoryAt(s.buildQueue.x, s.buildQueue.y);
         if (claimFac) {
           changeStanding(claimFac.id, -FACTION_CLAIM_PENALTY);
           addLog(`The ${FACTIONS[claimFac.id].name} consider that block theirs. Standing -${FACTION_CLAIM_PENALTY}.`, "system");
@@ -2392,6 +2410,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     }
 
     tickAlpha(now);
+    tickFactions(now);
     checkSafehouseEvent(now);
   }
 
@@ -2603,6 +2622,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     setStanding: (id, v) => { s.factions[id].standing = v; }, discover: id => discoverFaction(id, "test"), gift: id => giftFaction(id),
     buyMult: id => factionBuyMult(id), sellMult: id => factionSellMult(id), basePrice: n => shopSellPrice(n),
     kill: lvl => awardKillKRewards(lvl),
+    patrolAt: (x, y) => patrolFactionAt(x, y), meet: (id) => { meetPatrol(id, sectorAt(s.x, s.y)); render(); }, canGrow: id => factionCanGrow(id),
+    startPatrol: (id, level, size) => { startPatrolCombat(id, level, size); render(); }, shotChance: lvl => shooterHitChance(lvl, computeDerived()),
     queueClaim: (x, y) => { s.buildQueue = { kind: "claim", x, y, finishAt: Date.now() }; }, gain: (id, g) => gainStanding(id, g), teleport: (x, y) => { s.x = x; s.y = y; s.visited.add(`${x},${y}`); }
   };
 
@@ -2912,7 +2933,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return out;
   }
   function newFactionRecord(id, site) {
-    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0 };
+    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0 };
   }
   function buildFactions(seed, setting) {
     const sites = factionSites(seed, setting);
@@ -2941,7 +2962,15 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const fragLeft = num(r.fragLeftMs, 0, FACTION_WINDOW_MS, 0);
       f.fragReadyAt = fragLeft > 0 ? now + fragLeft : 0;
       f.jobs = Math.round(num(r.jobs, 0, 100000, 0));
+      f.radius = Math.round(num(r.radius, FACTION_TERRITORY, FACTION_RADIUS_MAX, FACTION_TERRITORY));
+      f.growMs = num(r.growMs, 0, FACTION_GROW_MS, 0);
     });
+    // A hand-edited save could claim overlapping territories: shrink the later one until they fit.
+    const ids = Object.keys(out);
+    ids.forEach((a, i) => ids.slice(i + 1).forEach(b => {
+      const d = Math.abs(out[a].x - out[b].x) + Math.abs(out[a].y - out[b].y);
+      while (out[a].radius + out[b].radius >= d && out[b].radius > FACTION_TERRITORY) out[b].radius -= 1;
+    }));
     return out;
   }
   function serializeFactions() {
@@ -2951,7 +2980,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const f = s.factions[id];
       out[id] = {
         standing: f.standing, discovered: !!f.discovered, spendUsed: f.spendUsed, giftUsed: f.giftUsed, spendBank: f.spendBank,
-        windowLeftMs: f.windowEnd > now ? f.windowEnd - now : 0, fragLeftMs: f.fragReadyAt > now ? f.fragReadyAt - now : 0, jobs: f.jobs
+        windowLeftMs: f.windowEnd > now ? f.windowEnd - now : 0, fragLeftMs: f.fragReadyAt > now ? f.fragReadyAt - now : 0, jobs: f.jobs,
+        radius: f.radius, growMs: Math.round(f.growMs)
       };
     });
     return out;
@@ -2967,14 +2997,51 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function factionState(id) { const f = s.factions && s.factions[id]; return f ? factionStateFor(f.standing) : "Neutral"; }
   function factionRankOf(id) { return FACTION_RANK[factionState(id)]; }
   // The faction whose territory covers (x,y), with hq:true on the HQ sector itself.
+  // Claimed compound blocks never count as anyone's territory.
   function factionTerritoryAt(x, y) {
     if (!s.factions) return null;
+    if (s.claimedBlocks && s.claimedBlocks[`${x},${y}`]) return null;
     for (const id in s.factions) {
       const f = s.factions[id];
       const d = Math.abs(x - f.x) + Math.abs(y - f.y);
-      if (d <= FACTION_TERRITORY) return { id, hq: d === 0 };
+      if (d <= (f.radius || FACTION_TERRITORY)) return { id, hq: d === 0 };
     }
     return null;
+  }
+  // Territory grows by 1 every FACTION_GROW_MS of play, up to FACTION_RADIUS_MAX, never into another faction's land or home.
+  function factionCanGrow(id) {
+    const f = s.factions[id];
+    const r = f.radius + 1;
+    if (r > FACTION_RADIUS_MAX) return false;
+    if (Math.abs(f.x) + Math.abs(f.y) <= r + 1) return false;
+    return Object.keys(s.factions).every(o => o === id || (Math.abs(f.x - s.factions[o].x) + Math.abs(f.y - s.factions[o].y)) > r + s.factions[o].radius);
+  }
+  let lastFactionTick = 0;
+  function tickFactions(now) {
+    const dt = Math.max(0, Math.min(5000, now - (lastFactionTick || now)));   // play time only
+    lastFactionTick = now;
+    if (!s.factions || !dt) return;
+    Object.keys(s.factions).forEach(id => {
+      const f = s.factions[id];
+      if (f.radius >= FACTION_RADIUS_MAX) { f.growMs = 0; return; }
+      f.growMs += dt;
+      if (f.growMs < FACTION_GROW_MS) return;
+      f.growMs = 0;
+      if (!factionCanGrow(id)) return;
+      f.radius += 1;
+      if (f.discovered) addLog(`The ${FACTIONS[id].name} push their territory out to ${f.radius} blocks around their ${FACTIONS[id].hq}.`, "story");
+    });
+  }
+  // The faction whose patrols reach (x,y): inside territory or within PATROL_REACH of it. Never home, a claimed block, or an HQ.
+  function patrolFactionAt(x, y) {
+    if (!s.factions || (x === 0 && y === 0) || (s.claimedBlocks && s.claimedBlocks[`${x},${y}`])) return null;
+    let best = null, bestD = Infinity;
+    for (const id in s.factions) {
+      const f = s.factions[id];
+      const d = Math.abs(x - f.x) + Math.abs(y - f.y);
+      if (d > 0 && d <= f.radius + PATROL_REACH && d < bestD) { best = id; bestD = d; }
+    }
+    return best;
   }
   function factionHqAt(x, y) { const t = factionTerritoryAt(x, y); return t && t.hq ? t.id : null; }
   function changeStanding(id, delta) {
@@ -3002,6 +3069,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const F = FACTIONS[id];
     addLog(how === "rumour"
       ? `A vendor talks: the ${F.name} run their ${F.hq} at [${f.x},${f.y}]. Marked on your map.`
+      : how === "patrol-rumour"
+      ? `The patrol mentions the ${F.name} and their ${F.hq} at [${f.x},${f.y}]. Marked on your map.`
+      : how === "patrol"
+      ? `A ${F.name} patrol crosses your path. Their ${F.hq} is at [${f.x},${f.y}], led by ${F.leader}.`
       : `You've crossed into ${F.name} territory. Their ${F.hq} is at [${f.x},${f.y}], led by ${F.leader}.`, "story");
     return true;
   }
@@ -3060,6 +3131,99 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const left = v < 0 ? 50 + v / 2 : 50, width = Math.abs(v) / 2;
     return `<div class="standing-bar" data-standing="${id}" title="Standing ${v}"><i class="sb-mid"></i><i class="sb-fill" style="left:${left}%;width:${width}%;background:${FACTION_STATE_COLOR[st]}"></i></div>
       <span class="standing-label" style="color:${FACTION_STATE_COLOR[st]}">${st} (${v > 0 ? "+" : ""}${v})</span>`;
+  }
+
+  // --- FACTION PATROLS ---
+  function spawnPatrolMember(id, level, shooter) {
+    const hp = level * PATROL_HP_PER_LEVEL;
+    return { level, hp, maxHp: hp, shooter: !!shooter, ammo: shooter ? SHOOTER_AMMO_BASE + Math.floor(level / 2) : 0,
+      distance: shooter ? 6 + Math.floor(level / 2) : 5 + level, speed: shooter ? SHOOTER_SPEED : 2 + Math.floor(level * 0.6), member: FACTION_MEMBER[id] || "Raider" };
+  }
+  function startPatrolCombat(id, level, size, opener) {
+    combatSubTab = null;
+    const shooterFirst = Math.random() < 0.5;
+    const roles = []; for (let i = 0; i < size; i++) roles.push((i % 2 === 0) === shooterFirst);   // alternate, so at least one shooter
+    const first = spawnPatrolMember(id, level, roles[0]);
+    s.combat = Object.assign({ queue: roles.slice(1).map(sh => ({ level, patrol: id, shooter: sh })), startX: s.x, startY: s.y, log: [], isBoss: false, patrol: id, patrolSize: size }, first);
+    combatLog(opener || `A ${FACTIONS[id].name} patrol of ${size} opens fire!`);
+    playSfx("zombie_alert");
+    applyHesitation();
+  }
+  function patrolRumour(id) {
+    const hidden = Object.keys(s.factions).filter(o => !s.factions[o].discovered);
+    if (hidden.length) { discoverFaction(hidden[Math.floor(Math.random() * hidden.length)], "patrol-rumour"); return; }
+    for (let r = 1; r <= 4; r++) for (let dx = -r; dx <= r; dx++) for (const dy of [r - Math.abs(dx), -(r - Math.abs(dx))]) {
+      const x = s.x + dx, y = s.y + dy, key = `${x},${y}`;
+      if (s.visited.has(key) || s.collectedCaches.has(key)) continue;
+      if (sectorAt(x, y).hasCache) { s.visited.add(key); addLog(`The patrol marks a supply cache at [${x},${y}] on your map.`, "loot"); return; }
+    }
+    addLog("The patrol has nothing new to share.", "system");
+  }
+  // Called instead of the zombie ambush roll when a patrol finds you. What happens depends on your standing.
+  function meetPatrol(id, sector) {
+    const F = FACTIONS[id];
+    discoverFaction(id, "patrol");
+    const level = Math.max(1, sector.danger);
+    const size = PATROL_MIN + Math.floor(Math.random() * PATROL_SPAN);
+    const st = factionState(id);
+    if (st === "Hostile") { startPatrolCombat(id, level, size, `A ${F.name} patrol of ${size} spots you and opens fire!`); return; }
+    if (st === "Wary") {
+      s.pendingPatrol = { faction: id, level, size, toll: PATROL_TOLL_PER_DANGER * level };
+      addLog(`A ${F.name} patrol of ${size} blocks the road and demands $${s.pendingPatrol.toll} to pass.`, "combat");
+      return;
+    }
+    if (st === "Allied") {
+      s.escortMoves = PATROL_ESCORT_MOVES;
+      addLog(`A ${F.name} patrol falls in beside you. They'll keep the dead off you for ${PATROL_ESCORT_MOVES} moves.`, "story");
+      return;
+    }
+    addLog(`A ${F.name} patrol of ${size} passes by${st === "Friendly" ? " with a nod" : ", watching you"}.`, "system");
+    if (st === "Friendly" || Math.random() < PATROL_RUMOUR_CHANCE) patrolRumour(id);
+  }
+  function payPatrolToll() {
+    const p = s.pendingPatrol;
+    if (!p || s.dead || s.combat || s.cash < p.toll) return;
+    s.cash -= p.toll;
+    s.pendingPatrol = null;
+    addLog(`You pay the ${FACTIONS[p.faction].name} $${p.toll}. They wave you through.`, "system");
+    playSfx("coin");
+    render();
+  }
+  function fightPatrol(slipping) {
+    const p = s.pendingPatrol;
+    if (!p || s.dead || s.combat) return;
+    s.pendingPatrol = null;
+    startPatrolCombat(p.faction, p.level, p.size, slipping ? `You try to slip past the ${FACTIONS[p.faction].name}. They open fire!` : `You refuse the toll. The ${FACTIONS[p.faction].name} patrol opens fire!`);
+    render();
+  }
+  function awardPatrolKill(level) {
+    const xp = level * 12, cash = level * 4;
+    s.cash += cash; s.totalCashEarned += cash; s.patrolKills = (s.patrolKills || 0) + 1;
+    gainXp(xp);
+    const traveler = activeCompanion();
+    if (traveler) gainCompanionXp(traveler, level * 3);
+    addLog(`Took down a ${s.combat.member || "raider"}. +${xp} XP, +$${cash}.`, "combat");
+  }
+  function patrolDefeated(id) {
+    const F = FACTIONS[id];
+    changeStanding(id, -PATROL_KILL_PENALTY);
+    if (s.factions[F.rival]) changeStanding(F.rival, PATROL_RIVAL_BONUS);
+    const ammo = 2 + Math.floor(Math.random() * 5);
+    s.inventory["Ammo"] = (s.inventory["Ammo"] || 0) + ammo;
+    let loot = `${ammo} Ammo`;
+    if (Math.random() < PATROL_LOOT_ITEM_CHANCE) {
+      const pool = F.stock.filter(e => !e.need && e.name !== "Ammo");
+      const item = pool[Math.floor(Math.random() * pool.length)];
+      if (item) { s.inventory[item.name] = (s.inventory[item.name] || 0) + 1; loot += ` and a ${item.name}`; }
+    }
+    addLog(`The ${F.name} patrol is wiped out. You strip ${loot} from the bodies. Standing with the ${F.name} -${PATROL_KILL_PENALTY}${s.factions[F.rival] ? `; the ${FACTIONS[F.rival].name} approve (+${PATROL_RIVAL_BONUS})` : ""}.`, "combat");
+  }
+  function foeName() {
+    const c = s.combat;
+    if (!c) return "";
+    if (c.isTraitor) return c.traitor.name;
+    if (c.patrol) return `The ${c.member}`;
+    return "The shambler";
   }
 
   // --- NPC COMPANIONS / ROSTER ---
@@ -3191,8 +3355,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
 
   function recruitNpc() {
     if (!s.pendingNpc) return;
-    if (s.roster.length >= MAX_ROSTER) {
-      addLog(`Your roster is full (${MAX_ROSTER}/${MAX_ROSTER}). Dismiss someone from the Squad tab first if you want to bring ${s.pendingNpc.name} along.`, "system");
+    if (s.roster.length >= rosterCap()) {
+      addLog(`Your roster is full (${rosterCap()}/${rosterCap()}). Dismiss someone from the Squad tab first if you want to bring ${s.pendingNpc.name} along.`, "system");
       render();
       return;
     }
@@ -3357,6 +3521,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (!s.combat || s.combat.hp <= 0) return;
     const zLvl = typeof s.combat.level === "number" ? s.combat.level : 8;
     const companion = activeCompanion();
+    if (s.combat.shooter && s.combat.ammo > 0 && s.combat.distance > 0) { resolveShot(derived); return; }
     if (s.combat.distance <= 0) {
       const rawDmg = Math.round(zLvl * 8 * (0.8 + Math.random() * 0.4) * derived.sev.dmg);
       let dmgTaken = Math.max(1, rawDmg - derived.defenseTotal);
@@ -3369,18 +3534,43 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         if (companion.hp <= 0) { addLog(`${companion.name} has fallen protecting you.`, "combat"); s.roster = s.roster.filter(c => c.id !== companion.id); }
       } else {
         s.hp = Math.max(0, s.hp - dmgTaken);
-        combatLog(s.combat.isTraitor ? `${s.combat.traitor.name} hits you for ${dmgTaken} damage!` : `The zombie claws you for ${dmgTaken} damage!`);
+        combatLog(s.combat.isTraitor ? `${s.combat.traitor.name} hits you for ${dmgTaken} damage!` : s.combat.patrol ? `${foeName()} hits you for ${dmgTaken} damage!` : `The zombie claws you for ${dmgTaken} damage!`);
         if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
         else playSfx("player_hurt");
       }
     } else {
-      combatLog(s.combat.isTraitor ? `${s.combat.traitor.name} closes in. Distance: ${s.combat.distance}.` : `The shambler closes in. Distance: ${s.combat.distance}.`);
+      combatLog((s.combat.isTraitor || s.combat.patrol) ? `${foeName()} closes in. Distance: ${s.combat.distance}.` : `The shambler closes in. Distance: ${s.combat.distance}.`);
     }
   }
 
   function advanceZombieDistance() {
     if (!s.combat) return;
+    if (s.combat.shooter && s.combat.ammo > 0) {   // shooters keep their distance while they can still fire
+      if (s.combat.distance > SHOOTER_HOLD) s.combat.distance = Math.max(SHOOTER_HOLD, s.combat.distance - s.combat.speed);
+      return;
+    }
     s.combat.distance = Math.max(0, s.combat.distance - s.combat.speed);
+  }
+  // A shooter's shot: hits harder than a claw and only 40% of your armor stops it, but it can miss and ammo runs out.
+  function shooterHitChance(level, derived) {
+    const agi = (derived && derived.effAttr && derived.effAttr.agi) || s.attributes.agi;
+    return clamp(SHOOTER_HIT_BASE + level * SHOOTER_HIT_PER_LEVEL - (agi - 1) * SHOOTER_DODGE_PER_AGI, SHOOTER_HIT_MIN, SHOOTER_HIT_MAX);
+  }
+  function resolveShot(derived) {
+    const c = s.combat;
+    c.ammo -= 1;
+    if (Math.random() * 100 > shooterHitChance(c.level, derived)) {
+      combatLog(`${foeName()} fires and misses.${c.ammo <= 0 ? " Out of ammo, they charge!" : ""}`);
+      if (c.ammo <= 0) c.speed = 2 + Math.floor(c.level * 0.6);
+      return;
+    }
+    const raw = Math.round(c.level * SHOOTER_DMG_PER_LEVEL * (0.8 + Math.random() * 0.4) * derived.sev.dmg);
+    const dmg = Math.max(1, raw - Math.floor(derived.defenseTotal * SHOOTER_ARMOR_SHARE));
+    s.hp = Math.max(0, s.hp - dmg);
+    combatLog(`${foeName()} shoots you for ${dmg} damage!${c.ammo <= 0 ? " Out of ammo, they charge!" : ""}`);
+    if (c.ammo <= 0) c.speed = 2 + Math.floor(c.level * 0.6);
+    if (s.hp <= 0) { s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
+    else playSfx("player_hurt");
   }
 
   function canFireNow() {
@@ -3493,7 +3683,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       else if (wstats.kind === "melee") playSfx("melee_hit");
       if (shakeEl) { shakeEl.classList.remove("shake"); void shakeEl.offsetWidth; shakeEl.classList.add("shake"); }
     } else {
-      combatLog(s.combat.isTraitor ? `Miss! ${s.combat.traitor.name} sidesteps.` : `Miss! The shambler shrugs off a wild swing.`);
+      combatLog(s.combat.isTraitor ? `Miss! ${s.combat.traitor.name} sidesteps.` : s.combat.patrol ? `Miss! ${foeName()} ducks behind cover.` : `Miss! The shambler shrugs off a wild swing.`);
       if (wstats.kind === "melee") playSfx("melee_swing");
     }
 
@@ -3532,6 +3722,23 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       }
       const hpPctAtKill = s.hp / derived.maxHp;
       if (hpPctAtKill < 0.10) s.hadCloseCallWin = true;
+      if (s.combat.patrol) {
+        awardPatrolKill(s.combat.level);
+        if (s.combat.queue.length > 0) {
+          const nx = s.combat.queue.shift();
+          Object.assign(s.combat, spawnPatrolMember(nx.patrol, nx.level, nx.shooter));
+          s.combat.distance = Math.min(s.combat.distance, nx.shooter ? PATROL_NEXT_SHOOTER_DIST : PATROL_NEXT_MELEE_DIST);   // already in the fight: they step up close
+          combatLog(`Another ${s.combat.member} ${s.combat.shooter ? "takes aim" : "charges in"}!`);
+          render();
+          return;
+        }
+        const pid = s.combat.patrol;
+        s.combat = null;
+        patrolDefeated(pid);
+        checkAchievements();
+        render();
+        return;
+      }
       awardKillKRewards(s.combat.level);
 
       if (s.combat.queue.length > 0) {
@@ -3596,6 +3803,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       render(); return;
     }
     combatLog("Flee attempt failed &mdash; it's still on you!");
+    if (s.combat.patrol) { advanceZombieDistance(); resolveZombieTurn(derived); render(); return; }
     s.combat.distance = Math.max(0, s.combat.distance - s.combat.speed);
     if (s.combat.distance <= 0) {
       const rawDmg = Math.round(zLvl * 8 * (0.8 + Math.random() * 0.4) * derived.sev.dmg);
@@ -3611,6 +3819,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   // --- FIELD ACTIONS ---
   function move(dir) {
     if (s.dead || s.combat) return;
+    if (s.pendingPatrol) { fightPatrol(true); return; }
     if (s.pendingNpc) { addLog(`${s.pendingNpc.name} was left behind.`, "system"); s.pendingNpc = null; }
     if (s.stamina < 1) { addLog("Not enough stamina to move.", "system"); render(); return; }
     s.stamina -= 1; s.turns += 1;
@@ -3626,9 +3835,16 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       startBossCombat();
     } else if (sector.isLairSector && s.alpha) {
       startAlphaLairCombat();
+    } else if (s.escortMoves > 0) {
+      s.escortMoves -= 1;
+      addLog(s.escortMoves > 0 ? `Your escort keeps the dead at bay (${s.escortMoves} more move${s.escortMoves === 1 ? "" : "s"}).` : "Your escort peels off and heads back to their patrol route.", "system");
+      rollNpcEncounter();
     } else {
       const derived = computeDerived();
-      if (sector.danger > 0 && Math.random() < Math.min(0.75, sector.danger * 0.22 * derived.sev.ambush)) {
+      const patrolFac = patrolFactionAt(s.x, s.y);
+      if (patrolFac && Math.random() < PATROL_CHANCE) {
+        meetPatrol(patrolFac, sector);
+      } else if (sector.danger > 0 && Math.random() < Math.min(0.75, sector.danger * 0.22 * derived.sev.ambush)) {
         startCombat(sector.danger);
       } else {
         rollNpcEncounter();
@@ -3640,6 +3856,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
 
   function scavenge() {
     if (s.dead || s.combat) return;
+    if (s.pendingPatrol) { addLog("Not with a patrol watching you. Pay the toll or fight.", "system"); render(); return; }
     if (s.stamina < 2) { addLog("Not enough stamina to scavenge.", "system"); render(); return; }
     s.stamina -= 2; s.turns += 1;
     const derived = computeDerived();
@@ -3828,6 +4045,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (s.x !== 0 || s.y !== 0) { addLog("Return to the Safehouse Sector [0,0] to build.", "system"); render(); return; }
     const room = ROOMS.find(r => r.id === roomId);
     if (!room || s.builtRooms.has(roomId)) return;
+    if (room.minLevel && s.level < room.minLevel) return;
     if (getScrap() < room.cost.scrap || s.cash < room.cost.cash) return;
     spendScrap(room.cost.scrap); s.cash -= room.cost.cash;
     s.buildQueue = { kind: "room", roomId, finishAt: Date.now() + room.timeMs };
@@ -4029,7 +4247,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       alpha: s.alpha,
       traitorsDefeated: s.traitorsDefeated, doubleAgentsTurned: s.doubleAgentsTurned,
       alphaKills: s.alphaKills || 0, alphaRespawnMs: s.alphaRespawnMs || 0, lastAlphaName: s.lastAlphaName || null,
-      factions: serializeFactions(),
+      factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0,
       craftQueue: s.craftQueue, buildQueue: s.buildQueue,
       kills: s.kills, turns: s.turns, deathCount: s.deathCount,
       roster: s.roster, companionEverRecruited: s.companionEverRecruited,
@@ -4177,9 +4395,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     fresh.roster.forEach(c => {
       if (c.mode === "travel") { if (travelerSeen) c.mode = "guard"; else travelerSeen = true; }
     });
-    if (fresh.roster.length > MAX_ROSTER) fresh.roster = fresh.roster.slice(0, MAX_ROSTER);
+    if (fresh.roster.length > rosterCap(fresh)) fresh.roster = fresh.roster.slice(0, rosterCap(fresh));
 
-    fresh.combat = null; fresh.dead = false; fresh.pendingNpc = null;
+    fresh.combat = null; fresh.dead = false; fresh.pendingNpc = null; fresh.pendingPatrol = null;
+    fresh.escortMoves = Math.max(0, Math.min(PATROL_ESCORT_MOVES, Math.floor(Number(data.escortMoves) || 0)));
+    fresh.patrolKills = Math.max(0, Math.floor(Number(data.patrolKills) || 0));
     fresh.craftQueue = sanitizeCraftQueue(data.craftQueue);
     fresh.buildQueue = sanitizeBuildQueue(data.buildQueue, Object.keys(fresh.claimedBlocks || {}));
     fresh.lastApRegen = Date.now(); fresh.lastGardenTick = Date.now(); fresh.lastSafehouseCheck = Date.now(); fresh.lastClaimTick = Date.now(); fresh.lastCompanionHealTick = Date.now(); fresh.lastSafehouseRepairTick = Date.now();
@@ -4361,6 +4581,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     renderMinimap();
     renderLog();
     renderNpcCard();
+    renderPatrolCard();
     renderCacheCard();
     renderInventoryTab(derived);
     renderCraftingTab(derived);
@@ -4407,7 +4628,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const wrap = document.getElementById("npcCardWrap");
     if (!s.pendingNpc || s.combat || s.dead) { wrap.innerHTML = ""; return; }
     const npc = s.pendingNpc;
-    const rosterFullNote = s.roster.length >= MAX_ROSTER ? `<div class="desc" style="color:var(--blood);margin-top:4px;">Roster full (${MAX_ROSTER}/${MAX_ROSTER}) &mdash; dismiss someone in the Squad tab first.</div>` : "";
+    const rosterFullNote = s.roster.length >= rosterCap() ? `<div class="desc" style="color:var(--blood);margin-top:4px;">Roster full (${rosterCap()}/${rosterCap()}) &mdash; dismiss someone in the Squad tab first.</div>` : "";
     wrap.innerHTML = `<div class="npc-card">
       <div class="portrait-frame${companionArtKey(npc.name, npc.portraitSeed) ? " has-photo" : ""}">${companionFaceHtml(npc.name, npc.portraitSeed)}</div>
       <div class="info">
@@ -4416,12 +4637,35 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         ${rosterFullNote}
       </div>
       <div class="btns">
-        <button class="mini-btn" id="btnRecruit" ${s.roster.length >= MAX_ROSTER ? "disabled" : ""}>RECRUIT</button>
+        <button class="mini-btn" id="btnRecruit" ${s.roster.length >= rosterCap() ? "disabled" : ""}>RECRUIT</button>
         <button class="mini-btn danger2" id="btnDismissNpc">IGNORE</button>
       </div>
     </div>`;
     document.getElementById("btnRecruit").addEventListener("click", recruitNpc);
     document.getElementById("btnDismissNpc").addEventListener("click", dismissNpc);
+  }
+
+  function renderPatrolCard() {
+    const wrap = document.getElementById("patrolCardWrap");
+    const p = s.pendingPatrol;
+    if (!p || s.combat || s.dead) { wrap.innerHTML = ""; return; }
+    const F = FACTIONS[p.faction];
+    const key = `${p.faction}|${p.toll}|${s.cash >= p.toll}`;
+    if (wrap.getAttribute("data-key") === key && wrap.firstChild) return;
+    wrap.setAttribute("data-key", key);
+    wrap.innerHTML = `<div class="npc-card patrol-card" data-patrol-standoff="${p.faction}" style="border-color:${F.color};">
+      <div class="info">
+        <div class="title" style="color:${F.color};">${F.name.toUpperCase()} CHECKPOINT</div>
+        <div class="desc">A patrol of ${p.size} (level ${p.level}, some armed with rifles) blocks the road. They want $${p.toll} to let you pass. Moving on counts as refusing.</div>
+        ${s.cash < p.toll ? `<div class="desc" style="color:var(--blood);margin-top:4px;">You don't have $${p.toll}.</div>` : ""}
+      </div>
+      <div class="btns">
+        <button class="mini-btn" id="btnPayToll" ${s.cash >= p.toll ? "" : "disabled"}>PAY $${p.toll}</button>
+        <button class="mini-btn danger2" id="btnFightPatrol">FIGHT</button>
+      </div>
+    </div>`;
+    document.getElementById("btnPayToll").addEventListener("click", payPatrolToll);
+    document.getElementById("btnFightPatrol").addEventListener("click", () => fightPatrol(false));
   }
 
   function renderCacheCard() {
@@ -4630,11 +4874,14 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const card = document.getElementById("combatCard");
     card.classList.toggle("boss", !!(s.combat.isBoss || s.combat.isAlphaLair));
     card.classList.toggle("safehouse-defense", !!s.combat.isSafehouseDefense);
-    document.getElementById("combatTitle").textContent = s.combat.isAlphaLair ? `ALPHA LAIR: ${(s.alpha ? s.alpha.name : "").toUpperCase()}` : s.combat.isTraitor ? `TRAITOR: ${s.combat.traitor.name.toUpperCase()}` : (s.combat.isBoss ? "PATIENT ZERO" : (s.combat.isSafehouseDefense ? "SAFEHOUSE UNDER ATTACK" : "HOSTILE CONTACT"));
-    document.getElementById("crosshairLabel").textContent = s.combat.isTraitor ? "T" : (s.combat.isBoss ? "0" : "Z");
+    document.getElementById("combatTitle").textContent = s.combat.isAlphaLair ? `ALPHA LAIR: ${(s.alpha ? s.alpha.name : "").toUpperCase()}` : s.combat.isTraitor ? `TRAITOR: ${s.combat.traitor.name.toUpperCase()}` : s.combat.patrol ? `${FACTIONS[s.combat.patrol].name.toUpperCase()} PATROL` : (s.combat.isBoss ? "PATIENT ZERO" : (s.combat.isSafehouseDefense ? "SAFEHOUSE UNDER ATTACK" : "HOSTILE CONTACT"));
+    document.getElementById("foeHpLabel").textContent = (s.combat.patrol || s.combat.isTraitor) ? "FOE" : "Z-HP";
+    document.getElementById("crosshairLabel").textContent = s.combat.isTraitor ? "T" : s.combat.patrol ? (s.combat.shooter && s.combat.ammo > 0 ? "S" : "H") : (s.combat.isBoss ? "0" : "Z");
     const pct = currentAttackPercent();
     document.getElementById("combatSub").textContent = `Sector [${s.x},${s.y}] \u2014 ${currentSector().name}`;
-    document.getElementById("queueLine").textContent = s.combat.queue && s.combat.queue.length > 0 ? `${s.combat.queue.length} more in the horde` : "";
+    document.getElementById("queueLine").textContent = s.combat.patrol
+      ? `${s.combat.member}${s.combat.shooter ? (s.combat.ammo > 0 ? ` \u2014 shooter, ${s.combat.ammo} shot${s.combat.ammo === 1 ? "" : "s"} left` : " \u2014 out of ammo, charging") : " \u2014 melee"}${s.combat.queue.length ? ` \u00b7 ${s.combat.queue.length} more in the patrol` : ""}`
+      : (s.combat.queue && s.combat.queue.length > 0 ? `${s.combat.queue.length} more in the horde` : "");
     document.getElementById("zDist").textContent = s.combat.distance;
     document.getElementById("zSpeed").textContent = s.combat.speed;
     document.getElementById("zLevel").textContent = s.combat.isBoss ? "BOSS" : (s.combat.isAlphaBoss ? "ALPHA" : s.combat.level);
@@ -5108,10 +5355,12 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
           <div style="font-size:10px;color:var(--text-dim);margin-top:4px;">${Math.ceil(remaining / 1000)}s remaining</div>`;
       }
       const canAfford = getScrap() >= room.cost.scrap && s.cash >= room.cost.cash;
-      const disabled = built || !!s.buildQueue || !canAfford || s.x !== 0 || s.y !== 0;
+      const levelLocked = !built && room.minLevel && s.level < room.minLevel;
+      const disabled = built || !!s.buildQueue || !canAfford || s.x !== 0 || s.y !== 0 || levelLocked;
       card.innerHTML = withRoomArt(room, `
         <div class="title">${room.name}${built ? " (built)" : ""}</div>
         <div class="desc">${room.desc}</div>
+        ${levelLocked ? `<div class="lockline" data-room-locked="${room.id}">REQUIRES LEVEL ${room.minLevel}</div>` : ""}
         <div class="req-list">Cost: ${room.cost.scrap} Scrap Metal, $${room.cost.cash}</div>
         ${!built ? `<button class="mini-btn" data-build="${room.id}" ${disabled ? "disabled" : ""}>${building2 ? "building..." : "build"}</button>` : ""}
         ${progressHtml}
@@ -5361,7 +5610,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const ids = Object.keys(s.factions || {});
     const known = ids.filter(id => s.factions[id].discovered);
     document.getElementById("factionCountLabel").textContent = `(${known.length}/${ids.length} found)`;
-    const key = ids.map(id => { const f = s.factions[id]; return `${id}:${f.discovered ? 1 : 0}:${Math.round(f.standing)}:${f.jobs}`; }).join("|") + `|${s.level}`;
+    const key = ids.map(id => { const f = s.factions[id]; return `${id}:${f.discovered ? 1 : 0}:${Math.round(f.standing)}:${f.jobs}:${f.radius}`; }).join("|") + `|${s.level}`;
     const wrap = document.getElementById("factionContent");
     if (wrap.getAttribute("data-key") === key) return;
     wrap.setAttribute("data-key", key);
@@ -5372,7 +5621,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       if (F.sellBonusAllied) unlocks.push(`+${Math.round(F.sellBonusAllied * 100)}% sell prices (Allied)`);
       return `<div class="faction-card" data-faction-card="${id}" style="border-left-color:${F.color};">
         <div class="fname" style="color:${F.color};">${F.name}</div>
-        <div>Leader: <span style="color:var(--text);">${F.leader}</span> &middot; HQ: ${F.hq} [${f.x},${f.y}]</div>
+        <div>Leader: <span style="color:var(--text);">${F.leader}</span> &middot; HQ: ${F.hq} [${f.x},${f.y}] &middot; territory ${f.radius} blocks${f.radius < FACTION_RADIUS_MAX ? " (growing)" : " (full size)"}</div>
         <div class="faction-standing">${standingBarHtml(id)}</div>
         <div style="margin:4px 0;">${F.agenda}</div>
         <div>${FACTION_RANK[st] >= FACTION_RANK.Friendly ? "Their patrols thin the dead: zombie danger -1 in their territory." : (st === "Hostile" ? "Their HQ turns you away." : (st === "Wary" ? "Prices +25%, supply runs only." : "Normal trade and jobs."))}</div>
@@ -5389,7 +5638,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function renderRosterTab() {
     const activeEl = document.activeElement;
     if (activeEl && (activeEl.hasAttribute("data-give-weapon-select") || activeEl.hasAttribute("data-give-armor-select"))) return;
-    document.getElementById("rosterCountLabel").textContent = `(${s.roster.length}/${MAX_ROSTER})`;
+    document.getElementById("rosterCountLabel").textContent = `(${s.roster.length}/${rosterCap()})`;
     const toggleBtn = document.getElementById("btnToggleAutoHeal");
     toggleBtn.textContent = `auto-heal: ${s.autoHealCompanions ? "ON" : "OFF"}`;
     const wrap = document.getElementById("rosterContent");

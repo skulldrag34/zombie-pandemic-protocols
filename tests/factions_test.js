@@ -219,7 +219,7 @@ const manh = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
   let shop = null;
   for (let r = 1; r < 6 && !shop; r++) for (let x = -r; x <= r && !shop; x++) for (const y of [r - Math.abs(x), -(r - Math.abs(x))]) {
     const sc = F(w).sector(x, y);
-    if (sc.hasShop && !sc.faction && !(x === 0 && y === 0)) { shop = { x, y }; break; }
+    if (sc.hasShop && !sc.faction && !(x === 0 && y === 0) && !F(w).patrolAt(x, y)) { shop = { x, y }; break; }   // outside patrol reach, or a patrol could reveal a second faction
   }
   c.ok(!!shop, `found an ordinary vendor to test rumours at [${shop && shop.x},${shop && shop.y}]`);
   F(w).teleport(shop.x - 1, shop.y);

@@ -362,3 +362,16 @@ All timers are play time (accumulated in `tickAlpha`, paused during combat), sto
 - **Pipeline:** `locations` (cropped to `box` or centre 3:1, then 900x300). Whole game file budget: 4 MB (checked by `tests/art_test.js`) and `vendors` (centre 3:4, then 240x320) in `tools/art_manifest.json`. In so far: every banner (19, including variants, all 3 landmarks and all 4 HQs); portraits for the Home Supply Locker, all 6 vendors and all 4 faction leaders. Prompts: Art Prompt Pack, "Field banners and shop portraits".
 - Suite: `tests/placeart_test.js` (injects stand-in vendor art into a temp copy).
 - **Shop layout:** two marked sections. BUY (cyan edge, "from <vendor> · you have $N") then SELL (amber edge and tint, "from your backpack · the vendor pays you", cards read "pays $N each").
+
+## Factions Phase 2a: patrols, armed humans, territory growth, Bunkhouse
+- **Patrols:** in a faction's territory or within 2 blocks of it (never home, a claimed block or the HQ sector), each move has a 12% patrol roll that replaces the zombie ambush roll. Size 2-4, level = sector danger. Meeting one discovers the faction.
+  - Hostile: attack on sight. Wary: checkpoint, pay $10 x danger or fight (moving away = fight; no scavenging during the standoff; standoffs are not saved). Neutral: pass, 30% rumour. Friendly: pass + rumour. Allied: escort, no encounters rolled for the next 3 moves.
+  - Rumour: reveals an undiscovered faction, else marks the nearest uncollected cache within 4 blocks on the map.
+- **Armed humans:** members have 20 HP per level and alternate shooter / melee (at least one shooter). A shooter opens at 6 + level/2, walks in at speed 2 and holds 2 blocks out while it has ammo (6 + level/2 shots), firing every turn: hit chance 62 + 3 x level - 2 x (AGI-1), clamped 15-80; damage level x 13 (x0.8-1.2, x severity) minus 40% of armor. Out of ammo it charges at zombie speed. Melee members act like zombies (level x 8). Later members start close (shooters 4, melee 3). Fight shows the member, role, ammo and count; the HP bar reads FOE.
+  - Win: +12 XP and +$4 per level each; patrol kills counted apart from zombie kills (no bounty or kill achievements). Patrol wiped out: -10 standing with them, +3 with their rival, 2-6 Ammo, 30% chance of one item from their non-exclusive stock.
+- **Balance (fire/advance only, full HP, no healing, 60 fights):** L5 Pistol vs level 3: 77%; L10 Hunting Rifle vs level 5: 92%; L18 Precision Rifle full gear vs level 8: 77% (ranged average 82%, about half HP lost). L10 Machete melee vs level 5: 10% (vs 30% against zombie hordes of the same size: melee is weak against groups already).
+- **Territory growth:** radius 2 to 4, +1 per 45 minutes of play (dt capped at 5s per tick), never touching another territory or within 1 of home. Claimed blocks are never territory. Overlapping radii in a save are trimmed on load. Squad tab shows the size.
+- **Bunkhouse:** 8th room, 40 scrap, $150, 60s, needs player level 8. Squad cap 5 to 7 (`rosterCap()`); still one traveler. Not required for Home Improvement.
+- Fixed in passing: the claim penalty now checks territory before the block is marked claimed.
+- Suite: `tests/factions2a_test.js`.
+
