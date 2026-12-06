@@ -138,7 +138,7 @@ async function session(saveObj) { const s = H.makeSession(); loadSave(s.window, 
   const rl = $(w, 'roomList');
   const roomIds = Object.keys(MANIFEST.rooms || {});
   c.ok(roomIds.length > 0 && roomIds.every(id => rl.querySelector(`[data-room-art="${id}"]`)), `rooms with art show a thumbnail (${roomIds.join(', ')})`);
-  c.ok(rl.querySelectorAll('.room-card .room-art').length === 7, 'all 7 Safehouse rooms have art');
+  c.ok(rl.querySelectorAll('.room-card .room-art').length === 8, 'all 8 Safehouse rooms have art, the Bunkhouse included');
   const armCard = rl.querySelector('[data-room-art="armory"]').closest('.room-card'), wsCard = rl.querySelector('[data-room-art="workshop"]').closest('.room-card');
   c.ok(armCard.classList.contains('built') && !wsCard.classList.contains('built') && !/data:image/.test(rl.innerHTML), 'built and unbuilt rooms both show art (unbuilt is greyed by CSS); markup carries only a class');
   c.ok(wsCard.querySelector('[data-build="workshop"]'), 'the build button still sits inside an art card');

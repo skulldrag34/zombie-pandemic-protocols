@@ -393,3 +393,10 @@ All timers are play time (accumulated in `tickAlpha`, paused during combat), sto
 - **Art prompt (Fire Axe item):** a battered red-headed fire axe with a chipped edge and a fibreglass handle wrapped in grimy tape, lying on cracked concrete; gritty graphic-novel style, square 1:1, centred, plain dark background, no text or logos.
 - Suite: `tests/melee_test.js`.
 
+## Patrol portrait prompts (fight screen, one per faction; not wired in yet)
+Common rules: one fictional person, waist-up, facing the viewer, gritty graphic-novel style matching the vendor portraits, 3:4 portrait, face in the upper half, plain dark ruined-street background, no text, labels, numbers, logos, real insignia or flags, and not resembling any real person or celebrity. Generate each in a fresh chat.
+- **Authority trooper:** civil-defense trooper in a scuffed pale-blue riot helmet with the visor up, grey padded vest over a dark uniform, a plain pale-blue armband with no symbol, rifle held across the chest; disciplined, wary expression.
+- **Union guard:** salvage-road guard in a welded scrap-plate vest over amber-yellow hi-vis work overalls, heavy work gloves, a hard hat with a hand-painted gear mark, pump shotgun resting on a shoulder; weathered and businesslike.
+- **Jackal raider:** scavenger raider in mismatched tire-rubber and sheet-metal armour, rust-red scarf over the lower face, spray-painted jackal-ear marks on the shoulder plate, crude pistol and machete; aggressive stance.
+- **Bloom warden:** warden in a stained pale lab coat over dark tactical clothes, violet-tinted goggles pushed up, a respirator around the neck, a catch-pole in one hand and a sidearm holstered; calm, unsettling stare. No religious symbols.
+

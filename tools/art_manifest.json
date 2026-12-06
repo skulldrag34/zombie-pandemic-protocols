@@ -296,7 +296,7 @@
       "src": "companions/c12.jpg"
     }
   },
-  "_rooms_comment": "Safehouse room thumbnails keyed by room id (armory, sickbay, range, garden, gym, workshop, lab); square, stored 224x224.",
+  "_rooms_comment": "Safehouse room thumbnails keyed by room id (armory, sickbay, range, garden, gym, workshop, lab, bunkhouse); square, stored 224x224.",
   "rooms": {
     "armory": {
       "src": "rooms/armory.jpg"
@@ -318,6 +318,9 @@
     },
     "lab": {
       "src": "rooms/lab.jpg"
+    },
+    "bunkhouse": {
+      "src": "rooms/bunkhouse.jpg"
     }
   },
   "_alphas_comment": "Alpha portraits keyed by title (lowercase), pre-cropped to 3:4 in art-src/alphas (originals in alphas/src; Matron's station sign blurred). Stored 300x400.",
