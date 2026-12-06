@@ -1137,6 +1137,15 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const PATROL_KILL_PENALTY = 10, PATROL_RIVAL_BONUS = 3, PATROL_LOOT_ITEM_CHANCE = 0.30;
   const FACTION_RADIUS_MAX = 4, FACTION_GROW_MS = 45 * 60000;
   const BUNKHOUSE_ROSTER = 7;
+  // Phase 2b: faction strength, finding your base, raids.
+  const FACTION_STRENGTH_START = 60, FACTION_STRENGTH_MAX = 100;
+  const STRENGTH_LOSS_PATROL = 5, STRENGTH_LOSS_RAID = 15, STRENGTH_REGEN_PER_HOUR = 5;
+  const FACTION_WEAK_STRENGTH = 30, FACTION_WEAK_GROW_MULT = 1.5;   // below 30: patrols of 2-3, territory grows 1.5x slower
+  const BASE_SPOT_RANGE = 2;                                   // territory within 2 blocks of your compound finds it
+  const RAID_CHANCE = 0.06, RAID_COOLDOWN_MS = 3600000, RAID_THREAT_MULT = 1.2;
+  const RAID_SIZE = 3, RAID_THREAT_PER_LEVEL = 30;             // threat 72 (strength 60) -> 3 raiders of level 2
+  const RAID_REPEL_XP_PER_LEVEL = 25;
+  const RAID_BARELY_CASH = 0.10, RAID_OVERRUN_CASH = 0.25, RAID_OVERRUN_SCRAP = 0.20, RAID_OVERRUN_DAMAGE = 20;
   const FACTION_MEMBER = { authority: "Authority trooper", union: "Union guard", jackals: "Jackal raider", bloom: "Bloom warden" };
 
   const RECIPES = [
@@ -2132,7 +2141,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       kills: 0, turns: 0, dead: false, deathCount: 0,
       combat: null,
       roster: [], companionEverRecruited: false,
-      pendingNpc: null, pendingPatrol: null, escortMoves: 0, patrolKills: 0,
+      pendingNpc: null, pendingPatrol: null, escortMoves: 0, patrolKills: 0, raidCooldownMs: 0, raidsRepelled: 0,
       fleeSuccesses: 0, hasCrit: false, hadCloseCallWin: false,
       questStage: "none", patientZeroCoords: null,
       achievements: new Set(),
@@ -2624,7 +2633,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     kill: lvl => awardKillKRewards(lvl),
     patrolAt: (x, y) => patrolFactionAt(x, y), meet: (id) => { meetPatrol(id, sectorAt(s.x, s.y)); render(); }, canGrow: id => factionCanGrow(id),
     startPatrol: (id, level, size) => { startPatrolCombat(id, level, size); render(); }, shotChance: lvl => shooterHitChance(lvl, computeDerived()),
-    queueClaim: (x, y) => { s.buildQueue = { kind: "claim", x, y, finishAt: Date.now() }; }, gain: (id, g) => gainStanding(id, g), teleport: (x, y) => { s.x = x; s.y = y; s.visited.add(`${x},${y}`); }
+    queueClaim: (x, y) => { s.buildQueue = { kind: "claim", x, y, finishAt: Date.now() }; }, gain: (id, g) => gainStanding(id, g), teleport: (x, y) => { s.x = x; s.y = y; s.visited.add(`${x},${y}`); },
+    advance: ms => { advanceFactions(ms); render(); }, setStrength: (id, v) => { s.factions[id].strength = v; }, learnBase: id => learnBase(id, "test"),
+    raidCandidates: () => raidCandidates(), raidLevel: id => raidLevel(id), raidThreat: id => raidThreat(id),
+    launchRaid: id => { launchRaid(id); render(); }, autoRaid: id => { const o = autoResolveRaid(id); render(); return o; }, safehouseCheck: () => { s.lastSafehouseCheck = 0; checkSafehouseEvent(Date.now()); render(); },
+    flee: () => attemptFlee(), defense: () => computeDerived().safehouseDefense
   };
 
   function startTraitorCombat(c, line) {
@@ -2734,6 +2747,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const elapsed = now - s.lastSafehouseCheck;
     if (elapsed < SAFEHOUSE_EVENT_CHECK_MS) return;
     s.lastSafehouseCheck = now;
+    const raiders = raidCandidates();
+    if (raiders.length && Math.random() < RAID_CHANCE) { launchRaid(raiders[Math.floor(Math.random() * raiders.length)]); return; }
     const alpha = alphaActive();
     const chance = (SEVERITY_SAFEHOUSE_CHANCE[s.settings.severity] || 0.1) * (alpha ? ALPHA_ATTACK_CHANCE_MULT : 1);
     if (Math.random() >= chance) return;
@@ -2790,13 +2805,12 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (defense < threat * 0.5) outcome = "overrun";
     else if (defense < threat) outcome = "barely";
 
-    const guards = guardingCompanions();
     if (outcome === "repelled") {
       const reward = Math.round((5 + Math.floor(Math.random() * 10)) * (alpha ? ALPHA_SCRAP_MULT : 1));
       addScrap(reward);
       if (alpha) addLog(`Safehouse alert: ${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()} &mdash; and was repelled. Salvaged ${reward} Scrap Metal from the wreckage.`, "build");
       else addLog(`Safehouse alert: a level ${level} horde (${count}) probed the perimeter while you were out and was repelled. Salvaged ${reward} Scrap Metal from the wreckage.`, "build");
-      guards.forEach(c => gainCompanionXp(c, level * 4));
+      guardsAfterAttack(outcome, level);
     } else {
       const lossPct = outcome === "overrun" ? 0.35 : 0.15;
       const scrapLoss = Math.round(getScrap() * lossPct);
@@ -2809,7 +2823,14 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const who = alpha ? `${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()}, then` : `a level ${level} horde (${count})`;
       addLog(`Safehouse alert: ${who} ${outcome === "overrun" ? "overran" : "breached"} the barricade while you were away. Lost ${scrapLoss} Scrap Metal, $${cashLoss}, and ${structDmg} structural integrity.`, "combat");
       playSfx("safehouse_alarm");
-      if (guards.length > 0) {
+      guardsAfterAttack(outcome, level);
+    }
+  }
+  // Guarding companions after a Safehouse attack: XP when it holds; one takes damage (and may fall) when it doesn't.
+  function guardsAfterAttack(outcome, level) {
+    const guards = guardingCompanions();
+    if (outcome === "repelled") { guards.forEach(c => gainCompanionXp(c, level * 4)); return; }
+    if (guards.length > 0) {
         const victim = guards[Math.floor(Math.random() * guards.length)];
         const dmg = outcome === "overrun" ? 20 + Math.floor(Math.random() * 20) : 8 + Math.floor(Math.random() * 10);
         victim.hp = Math.max(0, victim.hp - dmg);
@@ -2821,7 +2842,6 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
           gainCompanionXp(victim, level * 3);
         }
         guards.filter(c => c.id !== victim.id).forEach(c => { if (c.hp > 0) gainCompanionXp(c, level * 2); });
-      }
     }
   }
 
@@ -2933,7 +2953,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return out;
   }
   function newFactionRecord(id, site) {
-    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0 };
+    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0, strength: FACTION_STRENGTH_START, knowsBase: false };
   }
   function buildFactions(seed, setting) {
     const sites = factionSites(seed, setting);
@@ -2963,7 +2983,9 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       f.fragReadyAt = fragLeft > 0 ? now + fragLeft : 0;
       f.jobs = Math.round(num(r.jobs, 0, 100000, 0));
       f.radius = Math.round(num(r.radius, FACTION_TERRITORY, FACTION_RADIUS_MAX, FACTION_TERRITORY));
-      f.growMs = num(r.growMs, 0, FACTION_GROW_MS, 0);
+      f.growMs = num(r.growMs, 0, FACTION_GROW_MS * FACTION_WEAK_GROW_MULT, 0);
+      f.strength = num(r.strength, 0, FACTION_STRENGTH_MAX, FACTION_STRENGTH_START);
+      f.knowsBase = r.knowsBase === true;
     });
     // A hand-edited save could claim overlapping territories: shrink the later one until they fit.
     const ids = Object.keys(out);
@@ -2981,7 +3003,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       out[id] = {
         standing: f.standing, discovered: !!f.discovered, spendUsed: f.spendUsed, giftUsed: f.giftUsed, spendBank: f.spendBank,
         windowLeftMs: f.windowEnd > now ? f.windowEnd - now : 0, fragLeftMs: f.fragReadyAt > now ? f.fragReadyAt - now : 0, jobs: f.jobs,
-        radius: f.radius, growMs: Math.round(f.growMs)
+        radius: f.radius, growMs: Math.round(f.growMs), strength: Math.round(f.strength * 100) / 100, knowsBase: !!f.knowsBase
       };
     });
     return out;
@@ -3020,17 +3042,102 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function tickFactions(now) {
     const dt = Math.max(0, Math.min(5000, now - (lastFactionTick || now)));   // play time only
     lastFactionTick = now;
+    advanceFactions(dt);
+  }
+  function factionWeak(id) { const f = s.factions && s.factions[id]; return !!f && f.strength < FACTION_WEAK_STRENGTH; }
+  function advanceFactions(dt) {
     if (!s.factions || !dt) return;
+    s.raidCooldownMs = Math.max(0, (s.raidCooldownMs || 0) - dt);
     Object.keys(s.factions).forEach(id => {
       const f = s.factions[id];
+      f.strength = Math.min(FACTION_STRENGTH_MAX, f.strength + dt * STRENGTH_REGEN_PER_HOUR / 3600000);
+      checkBaseSpotted(id);
       if (f.radius >= FACTION_RADIUS_MAX) { f.growMs = 0; return; }
       f.growMs += dt;
-      if (f.growMs < FACTION_GROW_MS) return;
+      if (f.growMs < FACTION_GROW_MS * (factionWeak(id) ? FACTION_WEAK_GROW_MULT : 1)) return;
       f.growMs = 0;
       if (!factionCanGrow(id)) return;
       f.radius += 1;
       if (f.discovered) addLog(`The ${FACTIONS[id].name} push their territory out to ${f.radius} blocks around their ${FACTIONS[id].hq}.`, "story");
     });
+  }
+  // --- FINDING YOUR BASE ---
+  function learnBase(id, how) {
+    const f = s.factions && s.factions[id];
+    if (!f || f.knowsBase) return;
+    f.knowsBase = true;
+    const F = FACTIONS[id];
+    addLog(how === "territory" ? `The ${F.name}'s territory now reaches your compound. They know where your Safehouse is.` : `The ${F.name} patrol got away. They know where your Safehouse is now.`, "combat");
+  }
+  // A Hostile faction whose territory comes within BASE_SPOT_RANGE of home or a claimed block finds the compound.
+  function checkBaseSpotted(id) {
+    const f = s.factions[id];
+    if (f.knowsBase || factionState(id) !== "Hostile") return;
+    const spots = [[0, 0]].concat(Object.keys(s.claimedBlocks || {}).map(k => k.split(",").map(Number)));
+    if (spots.some(([x, y]) => Math.abs(x - f.x) + Math.abs(y - f.y) <= f.radius + BASE_SPOT_RANGE)) learnBase(id, "territory");
+  }
+  // A Hostile patrol that sees you and survives (you flee, or you fall) reports your base.
+  function patrolWitness() {
+    const c = s.combat;
+    if (c && c.patrol && !c.isRaid && factionState(c.patrol) === "Hostile") learnBase(c.patrol, "patrol");
+  }
+  // --- RAIDS ---
+  function raidCandidates() {
+    if ((s.raidCooldownMs || 0) > 0 || !s.factions) return [];
+    return Object.keys(s.factions).filter(id => s.factions[id].knowsBase && factionState(id) === "Hostile");
+  }
+  function raidThreat(id) { return s.factions[id].strength * RAID_THREAT_MULT; }
+  function raidLevel(id) { return Math.max(1, Math.round(raidThreat(id) / RAID_THREAT_PER_LEVEL)); }
+  function launchRaid(id) {
+    s.raidCooldownMs = RAID_COOLDOWN_MS;
+    if (s.x === 0 && s.y === 0) startRaidCombat(id);
+    else autoResolveRaid(id);
+  }
+  function startRaidCombat(id) {
+    const level = raidLevel(id);
+    startPatrolCombat(id, level, RAID_SIZE, `RAID! ${RAID_SIZE} ${FACTIONS[id].name} fighters (level ${level}) storm the Safehouse!`);
+    s.combat.isRaid = true;
+    s.combat.isSafehouseDefense = true;
+    playSfx("safehouse_alarm");
+  }
+  function raidRepelled(id, fought) {
+    const f = s.factions[id], F = FACTIONS[id];
+    f.strength = Math.max(0, f.strength - STRENGTH_LOSS_RAID);
+    const xp = raidLevel(id) * RAID_REPEL_XP_PER_LEVEL;
+    gainXp(xp);
+    s.raidsRepelled = (s.raidsRepelled || 0) + 1;
+    addLog(`${fought ? "You drive off" : "Your defenders drive off"} the ${F.name} raid. Their strength falls to ${Math.round(f.strength)}. +${xp} XP.`, "build");
+  }
+  function raidStealItem() {
+    const equipped = new Set([s.equippedWeapon].concat(EQUIP_SLOTS.map(sl => s.equipment[sl])).filter(Boolean));
+    const pool = Object.keys(s.inventory).filter(n => n !== "Scrap Metal" && s.inventory[n] > (equipped.has(n) ? 1 : 0));
+    if (!pool.length) return null;
+    const name = pool[Math.floor(Math.random() * pool.length)];
+    s.inventory[name] -= 1;
+    if (s.inventory[name] <= 0) delete s.inventory[name];
+    return name;
+  }
+  // Raid outcome when the raiders hit the Safehouse without you: their threat against your Safehouse Defense.
+  function autoResolveRaid(id) {
+    const F = FACTIONS[id];
+    const threat = raidThreat(id), defense = computeDerived().safehouseDefense;
+    const outcome = defense >= threat ? "repelled" : (defense >= threat * 0.5 ? "barely" : "overrun");
+    if (outcome === "repelled") { raidRepelled(id, false); guardsAfterAttack("repelled", raidLevel(id)); return outcome; }
+    playSfx("safehouse_alarm");
+    if (outcome === "barely") {
+      const cash = Math.round(s.cash * RAID_BARELY_CASH);
+      s.cash = Math.max(0, s.cash - cash);
+      const item = raidStealItem();
+      addLog(`The ${F.name} raided your Safehouse and barely failed to take it. They got away with $${cash}${item ? ` and a ${item}` : ""}.`, "combat");
+    } else {
+      const cash = Math.round(s.cash * RAID_OVERRUN_CASH), scrap = Math.round(getScrap() * RAID_OVERRUN_SCRAP);
+      s.cash = Math.max(0, s.cash - cash);
+      spendScrap(scrap);
+      s.safehouseIntegrity = Math.max(0, s.safehouseIntegrity - RAID_OVERRUN_DAMAGE);
+      addLog(`The ${F.name} overran your Safehouse. They took $${cash} and ${scrap} Scrap Metal, and left ${RAID_OVERRUN_DAMAGE} structural damage.`, "combat");
+    }
+    guardsAfterAttack(outcome, raidLevel(id));
+    return outcome;
   }
   // The faction whose patrols reach (x,y): inside territory or within PATROL_REACH of it. Never home, a claimed block, or an HQ.
   function patrolFactionAt(x, y) {
@@ -3164,7 +3271,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const F = FACTIONS[id];
     discoverFaction(id, "patrol");
     const level = Math.max(1, sector.danger);
-    const size = PATROL_MIN + Math.floor(Math.random() * PATROL_SPAN);
+    const size = PATROL_MIN + Math.floor(Math.random() * (factionWeak(id) ? PATROL_SPAN - 1 : PATROL_SPAN));
     const st = factionState(id);
     if (st === "Hostile") { startPatrolCombat(id, level, size, `A ${F.name} patrol of ${size} spots you and opens fire!`); return; }
     if (st === "Wary") {
@@ -3208,6 +3315,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const F = FACTIONS[id];
     changeStanding(id, -PATROL_KILL_PENALTY);
     if (s.factions[F.rival]) changeStanding(F.rival, PATROL_RIVAL_BONUS);
+    s.factions[id].strength = Math.max(0, s.factions[id].strength - STRENGTH_LOSS_PATROL);
     const ammo = 2 + Math.floor(Math.random() * 5);
     s.inventory["Ammo"] = (s.inventory["Ammo"] || 0) + ammo;
     let loot = `${ammo} Ammo`;
@@ -3535,7 +3643,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       } else {
         s.hp = Math.max(0, s.hp - dmgTaken);
         combatLog(s.combat.isTraitor ? `${s.combat.traitor.name} hits you for ${dmgTaken} damage!` : s.combat.patrol ? `${foeName()} hits you for ${dmgTaken} damage!` : `The zombie claws you for ${dmgTaken} damage!`);
-        if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
+        if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); patrolWitness(); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
         else playSfx("player_hurt");
       }
     } else {
@@ -3569,7 +3677,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     s.hp = Math.max(0, s.hp - dmg);
     combatLog(`${foeName()} shoots you for ${dmg} damage!${c.ammo <= 0 ? " Out of ammo, they charge!" : ""}`);
     if (c.ammo <= 0) c.speed = 2 + Math.floor(c.level * 0.6);
-    if (s.hp <= 0) { s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
+    if (s.hp <= 0) { patrolWitness(); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
     else playSfx("player_hurt");
   }
 
@@ -3732,9 +3840,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
           render();
           return;
         }
-        const pid = s.combat.patrol;
+        const pid = s.combat.patrol, wasRaid = !!s.combat.isRaid;
         s.combat = null;
-        patrolDefeated(pid);
+        if (wasRaid) raidRepelled(pid, true);
+        else patrolDefeated(pid);
         checkAchievements();
         render();
         return;
@@ -3797,7 +3906,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       playSfx("flee");
       traitorEscapes();
       alphaFightLost(false);
+      patrolWitness();
+      const raidFled = s.combat.isRaid ? s.combat.patrol : null;
       s.x = s.combat.startX; s.y = s.combat.startY; s.combat = null;
+      if (raidFled) { addLog(`With you gone, the ${FACTIONS[raidFled].name} raiders turn on the Safehouse defenses.`, "combat"); autoResolveRaid(raidFled); }
       s.fleeSuccesses += 1;
       checkAchievements();
       render(); return;
@@ -3810,7 +3922,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const dmgTaken = Math.max(1, rawDmg - derived.defenseTotal);
       s.hp = Math.max(0, s.hp - dmgTaken);
       combatLog(`Caught mid-retreat &mdash; takes ${dmgTaken} damage!`);
-      if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
+      if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); patrolWitness(); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
       else playSfx("player_hurt");
     }
     render();
@@ -4247,7 +4359,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       alpha: s.alpha,
       traitorsDefeated: s.traitorsDefeated, doubleAgentsTurned: s.doubleAgentsTurned,
       alphaKills: s.alphaKills || 0, alphaRespawnMs: s.alphaRespawnMs || 0, lastAlphaName: s.lastAlphaName || null,
-      factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0,
+      factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0, raidCooldownMs: Math.round(s.raidCooldownMs || 0), raidsRepelled: s.raidsRepelled || 0,
       craftQueue: s.craftQueue, buildQueue: s.buildQueue,
       kills: s.kills, turns: s.turns, deathCount: s.deathCount,
       roster: s.roster, companionEverRecruited: s.companionEverRecruited,
@@ -4400,6 +4512,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     fresh.combat = null; fresh.dead = false; fresh.pendingNpc = null; fresh.pendingPatrol = null;
     fresh.escortMoves = Math.max(0, Math.min(PATROL_ESCORT_MOVES, Math.floor(Number(data.escortMoves) || 0)));
     fresh.patrolKills = Math.max(0, Math.floor(Number(data.patrolKills) || 0));
+    fresh.raidCooldownMs = Math.max(0, Math.min(RAID_COOLDOWN_MS, Number(data.raidCooldownMs) || 0));
+    fresh.raidsRepelled = Math.max(0, Math.floor(Number(data.raidsRepelled) || 0));
     fresh.craftQueue = sanitizeCraftQueue(data.craftQueue);
     fresh.buildQueue = sanitizeBuildQueue(data.buildQueue, Object.keys(fresh.claimedBlocks || {}));
     fresh.lastApRegen = Date.now(); fresh.lastGardenTick = Date.now(); fresh.lastSafehouseCheck = Date.now(); fresh.lastClaimTick = Date.now(); fresh.lastCompanionHealTick = Date.now(); fresh.lastSafehouseRepairTick = Date.now();
@@ -4874,13 +4988,13 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const card = document.getElementById("combatCard");
     card.classList.toggle("boss", !!(s.combat.isBoss || s.combat.isAlphaLair));
     card.classList.toggle("safehouse-defense", !!s.combat.isSafehouseDefense);
-    document.getElementById("combatTitle").textContent = s.combat.isAlphaLair ? `ALPHA LAIR: ${(s.alpha ? s.alpha.name : "").toUpperCase()}` : s.combat.isTraitor ? `TRAITOR: ${s.combat.traitor.name.toUpperCase()}` : s.combat.patrol ? `${FACTIONS[s.combat.patrol].name.toUpperCase()} PATROL` : (s.combat.isBoss ? "PATIENT ZERO" : (s.combat.isSafehouseDefense ? "SAFEHOUSE UNDER ATTACK" : "HOSTILE CONTACT"));
+    document.getElementById("combatTitle").textContent = s.combat.isAlphaLair ? `ALPHA LAIR: ${(s.alpha ? s.alpha.name : "").toUpperCase()}` : s.combat.isTraitor ? `TRAITOR: ${s.combat.traitor.name.toUpperCase()}` : s.combat.patrol ? `${FACTIONS[s.combat.patrol].name.toUpperCase()} ${s.combat.isRaid ? "RAID" : "PATROL"}` : (s.combat.isBoss ? "PATIENT ZERO" : (s.combat.isSafehouseDefense ? "SAFEHOUSE UNDER ATTACK" : "HOSTILE CONTACT"));
     document.getElementById("foeHpLabel").textContent = (s.combat.patrol || s.combat.isTraitor) ? "FOE" : "Z-HP";
     document.getElementById("crosshairLabel").textContent = s.combat.isTraitor ? "T" : s.combat.patrol ? (s.combat.shooter && s.combat.ammo > 0 ? "S" : "H") : (s.combat.isBoss ? "0" : "Z");
     const pct = currentAttackPercent();
     document.getElementById("combatSub").textContent = `Sector [${s.x},${s.y}] \u2014 ${currentSector().name}`;
     document.getElementById("queueLine").textContent = s.combat.patrol
-      ? `${s.combat.member}${s.combat.shooter ? (s.combat.ammo > 0 ? ` \u2014 shooter, ${s.combat.ammo} shot${s.combat.ammo === 1 ? "" : "s"} left` : " \u2014 out of ammo, charging") : " \u2014 melee"}${s.combat.queue.length ? ` \u00b7 ${s.combat.queue.length} more in the patrol` : ""}`
+      ? `${s.combat.member}${s.combat.shooter ? (s.combat.ammo > 0 ? ` \u2014 shooter, ${s.combat.ammo} shot${s.combat.ammo === 1 ? "" : "s"} left` : " \u2014 out of ammo, charging") : " \u2014 melee"}${s.combat.queue.length ? ` \u00b7 ${s.combat.queue.length} more in the ${s.combat.isRaid ? "raid" : "patrol"}` : ""}`
       : (s.combat.queue && s.combat.queue.length > 0 ? `${s.combat.queue.length} more in the horde` : "");
     document.getElementById("zDist").textContent = s.combat.distance;
     document.getElementById("zSpeed").textContent = s.combat.speed;
@@ -5237,6 +5351,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     } else {
       barricadeBody += `<div class="req-list">Barricade fully reinforced.</div>`;
     }
+    const raidIds = Object.keys(s.factions || {}).filter(id => s.factions[id].knowsBase && factionState(id) === "Hostile");
+    if (raidIds.length) barricadeBody += `<div class="req-list" id="raidRisk" style="color:var(--blood);">Raid risk: ${raidIds.map(id => `${FACTIONS[id].name} (threat ${Math.round(raidThreat(id))})`).join(", ")}${s.raidCooldownMs > 0 ? ` &middot; next raid possible in ${Math.ceil(s.raidCooldownMs / 60000)} min` : ""}</div>`;
     defenseCard.innerHTML = barricadeBody;
     list.appendChild(defenseCard);
     const barricadeBtn = document.getElementById("btnBarricade");
@@ -5610,7 +5726,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const ids = Object.keys(s.factions || {});
     const known = ids.filter(id => s.factions[id].discovered);
     document.getElementById("factionCountLabel").textContent = `(${known.length}/${ids.length} found)`;
-    const key = ids.map(id => { const f = s.factions[id]; return `${id}:${f.discovered ? 1 : 0}:${Math.round(f.standing)}:${f.jobs}:${f.radius}`; }).join("|") + `|${s.level}`;
+    const key = ids.map(id => { const f = s.factions[id]; return `${id}:${f.discovered ? 1 : 0}:${Math.round(f.standing)}:${f.jobs}:${f.radius}:${Math.round(f.strength)}:${f.knowsBase ? 1 : 0}`; }).join("|") + `|${s.level}`;
     const wrap = document.getElementById("factionContent");
     if (wrap.getAttribute("data-key") === key) return;
     wrap.setAttribute("data-key", key);
@@ -5627,6 +5743,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         <div>${FACTION_RANK[st] >= FACTION_RANK.Friendly ? "Their patrols thin the dead: zombie danger -1 in their territory." : (st === "Hostile" ? "Their HQ turns you away." : (st === "Wary" ? "Prices +25%, supply runs only." : "Normal trade and jobs."))}</div>
         <div>Unlocks: ${unlocks.join(", ")}</div>
         ${rival ? `<div>Rival: ${rival}. Standing you earn here costs half as much with them.</div>` : ""}
+        <div>Strength: <span style="color:var(--text);">${Math.round(f.strength)}/${FACTION_STRENGTH_MAX}</span>${f.strength < FACTION_WEAK_STRENGTH ? " (weakened: smaller patrols, slower growth)" : ""}</div>
+        ${f.knowsBase ? `<div data-knows-base="${id}" style="color:${st === "Hostile" ? "var(--blood)" : "var(--amber)"};">They know where your Safehouse is.${st === "Hostile" ? " Expect raids." : " No raids unless they turn Hostile."}</div>` : ""}
         <div>Jobs done: ${f.jobs}</div>
       </div>`;
     });

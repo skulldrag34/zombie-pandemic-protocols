@@ -375,3 +375,13 @@ All timers are play time (accumulated in `tickAlpha`, paused during combat), sto
 - Fixed in passing: the claim penalty now checks territory before the block is marked claimed.
 - Suite: `tests/factions2a_test.js`.
 
+## Factions Phase 2b: faction strength, finding your base, raids
+- **Strength:** 0-100 per faction, starts at 60. -5 per patrol wiped out, -15 per raid repelled (fought or auto). Recovers 5 per hour of play (same play-time dt as territory growth). Under 30 the faction is weakened: patrols of 2-3 (not 2-4) and territory growth 1.5x slower (67.5 min per step). Squad tab card shows strength.
+- **Finding your base (`knowsBase`, permanent):** a Hostile faction learns it when (a) one of its patrols survives an encounter with you (you flee, or you die), or (b) its territory comes within 2 blocks (Manhattan, radius + 2) of home or any claimed block. Wary/Neutral encounters and wiped-out patrols report nothing. Card shows "They know where your Safehouse is".
+- **Raids:** on each Safehouse check (every 90 s, after the 10-turn grace), if any Hostile faction knows your base and the raid cooldown is clear, a 6% raid roll comes first; a raid replaces that check's zombie roll. Cooldown: 1 hour of play (`raidCooldownMs`, saved). Threat = strength x 1.2; raiders are 3 of level max(1, round(threat / 30)) (strength 60: level 2; 100: level 4). They stop the moment the faction is no longer Hostile.
+  - **Away:** threat vs Safehouse Defense. Defense >= threat: repelled (-15 strength, XP 25 x raid level, guards gain XP). >= half: barely held (-10% cash, one random unequipped item; never scrap or your only equipped copy). Below half: overrun (-25% cash, -20% scrap, 20 integrity damage). On a loss one guard takes damage as in a horde attack.
+  - **Home:** a fight titled "<FACTION> RAID" against 3 armed humans (patrol rules: shooters and melee). Win: repelled (no standing change; kills pay as patrol kills). Flee: the raid falls on your defenses (auto outcome). Dying ends it with no extra loss.
+  - Safehouse tab lists raid risk (faction, threat, cooldown).
+- **Balance (home raid fights, fire/advance only, full HP, no healing, 60 fights):** L5 Pistol: 100% / 83% / 25% vs raid level 2 / 3 / 4. L10 Hunting Rifle: 100% at all three (74% HP left at level 4). L18 Precision: 100%. L10 Machete: 100% / 100% / 65% (21% HP left at level 4). Home raids are light by design (danger scales with distance); the real cost is the auto-resolved raid while you are away.
+- Suite: `tests/factions2b_test.js`. Sim: `tests/raid_sim.js` (not in `npm test`).
+
