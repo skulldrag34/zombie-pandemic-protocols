@@ -75,6 +75,9 @@ const kit = (weapon, attrs) => baseSave({ attributes: attrs || STR7, inventory: 
   c.ok(/"Fire Axe":\s+\{ category: "Weapons", kind: "melee",\s+damage: 40, accuracy: 0 \}/.test(src), 'Fire Axe: melee, 40 damage, +0 accuracy');
   c.ok(/\{ name: "Fire Axe", price: 180, minLevel: 6 \}/.test(src.slice(src.indexOf('const SHOP_STOCK_POOL'), src.indexOf('const SHOP_STOCK_POOL') + 3000)), 'trading posts stock it from level 6 at $180');
   c.ok(/Industrial:\s+\[[^\]]*"Fire Axe"/.test(src), 'and it turns up in Industrial loot');
+  s = await session(kit('Fire Axe')); w = s.window;
+  c.ok(/^data:image\/webp;base64,/.test((w.ZP_ART.items || {})['Fire Axe'] || ''), 'the Fire Axe has its item art');
+  done(s);
 
   c.done(errors);
 })();

@@ -388,7 +388,7 @@ All timers are play time (accumulated in `tickAlpha`, paused during combat), sto
 ## Melee balance pass
 - **Why:** melee did half a gun's damage, missed more, took a hit every turn in reach, and topped out at the Machete (25). Before: L10 Machete won 23% vs random patrols (2-4) and 0% vs 4-zombie hordes.
 - **STR (melee weapon equipped):** melee damage +8% per point above 1 (was +5%); melee accuracy +3 per point (mirrors PER +4 for guns); **Brace:** claws and melee hits do 3% less per point (STR 10: -27%). Applied after armor, min 1; also on a failed-flee claw. Bullets are never braced. Bare Fists count as melee. Survivor tab "Derived" shows all three.
-- **Fire Axe:** melee, 40 damage, +0 accuracy. Trading posts from level 6 at $180 (`SHOP_STOCK_POOL`); Industrial loot. No art yet (item placeholder).
+- **Fire Axe:** melee, 40 damage, +0 accuracy. Trading posts from level 6 at $180 (`SHOP_STOCK_POOL`); Industrial loot. Item art in (`art-src/items/fire-axe.jpg`, wide original squared with a blurred background).
 - **Balance (real build, 40 fights, full HP, no healing):** random patrol / 4-patrol / ambush / 4-horde. L5 Machete vs L3: 63 / 5 / 100 / 73% (L5 Pistol 80 / 68 / 100 / 100). L10 Fire Axe vs L5: 95 / 75 / 100 / 93% (L10 Hunting Rifle 100 / 98 / 100 / 100). L18 Fire Axe vs L8: 90 / 73 / 100 / 100% (L18 Precision 85 / 60 / 100 / 100). Ranged builds unchanged.
 - **Art prompt (Fire Axe item):** a battered red-headed fire axe with a chipped edge and a fibreglass handle wrapped in grimy tape, lying on cracked concrete; gritty graphic-novel style, square 1:1, centred, plain dark background, no text or logos.
 - Suite: `tests/melee_test.js`.

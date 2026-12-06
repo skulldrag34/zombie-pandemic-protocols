@@ -115,6 +115,9 @@
         1
       ]
     },
+    "Fire Axe": {
+      "src": "items/fire-axe.jpg"
+    },
     "Crowbar": {
       "src": "crowbar.jpg"
     },
