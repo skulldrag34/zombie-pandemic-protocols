@@ -801,12 +801,15 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const MAX_ROSTER = 5;   // base squad cap; the Bunkhouse raises it to BUNKHOUSE_ROSTER (see rosterCap)
 
   const BARE_FISTS = { category: "Weapons", kind: "melee", damage: 8, accuracy: 20 };
+  // Melee balance pass: STR drives melee damage, accuracy and Brace (less damage from claws and melee hits; bullets unaffected).
+  const MELEE_DMG_PER_STR = 0.08, MELEE_ACC_PER_STR = 3, BRACE_PER_STR = 0.03;
 
   const CATALOG = {
     "Baseball Bat":            { category: "Weapons", kind: "melee",  damage: 15, accuracy: 0 },
     "Rusty Pipe":              { category: "Weapons", kind: "melee",  damage: 10, accuracy: -5 },
     "Crowbar":                 { category: "Weapons", kind: "melee",  damage: 18, accuracy: 0 },
     "Machete":                 { category: "Weapons", kind: "melee",  damage: 25, accuracy: 5 },
+    "Fire Axe":                { category: "Weapons", kind: "melee",  damage: 40, accuracy: 0 },
     "Pistol":                  { category: "Weapons", kind: "ranged", damage: 30, accuracy: 15 },
     "Shotgun":                 { category: "Weapons", kind: "ranged", damage: 45, accuracy: 10 },
     "Hunting Rifle":           { category: "Weapons", kind: "ranged", damage: 55, accuracy: 20 },
@@ -864,7 +867,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     Safehouse:   ["Canned Food"],
     Residential: ["Canned Food","Canned Food","Bandage","Rusty Pipe","Cloth Strips","Wallet","Bandana","Work Gloves","Energy Drink"],
     Commercial:  ["Bandage","Crowbar","Canned Food","Empty Bottle","Watch","Cargo Pants","Motorcycle Helmet","Energy Drink"],
-    Industrial:  ["Scrap Metal","Scrap Metal","Duct Tape","Cloth Strips","Empty Bottle","Reinforced Gauntlets","Padded Leg Guards"],
+    Industrial:  ["Scrap Metal","Scrap Metal","Duct Tape","Cloth Strips","Empty Bottle","Reinforced Gauntlets","Padded Leg Guards","Fire Axe"],
     Military:    ["Ammo","Ammo","Pistol","Medkit","Scrap Metal","Combat Boots"],
     Wasteland:   ["Scrap Metal","Scrap Metal","Ammo","Ammo","Machete","Jewelry","Hunting Rifle","Combat Boots"]
   };
@@ -1175,7 +1178,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
 
   const SHOP_STOCK_POOL = [
     { name: "Bandage", price: 15 }, { name: "Medkit", price: 40 }, { name: "Ammo", price: 18, qty: 10 },
-    { name: "Crowbar", price: 25 }, { name: "Machete", price: 60, minLevel: 2 }, { name: "Pistol", price: 150, minLevel: 2 },
+    { name: "Crowbar", price: 25 }, { name: "Machete", price: 60, minLevel: 2 }, { name: "Fire Axe", price: 180, minLevel: 6 }, { name: "Pistol", price: 150, minLevel: 2 },
     { name: "Shotgun", price: 260, minLevel: 4 }, { name: "Padded Vest", price: 70 }, { name: "Riot Armor", price: 220, minLevel: 4 },
     { name: "Leather Jacket", price: 50 }, { name: "Camo Hoodie", price: 45 }, { name: "Running Shoes", price: 40 },
     { name: "Cloth Strips", price: 3 }, { name: "Duct Tape", price: 5 }, { name: "Scrap Metal", price: 4 },
@@ -1206,7 +1209,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   ];
 
   const ATTR_INFO = {
-    str: { label: "STR", full: "Strength", desc: "melee damage & toughness" },
+    str: { label: "STR", full: "Strength", desc: "melee damage, melee accuracy, Brace & toughness" },
     agi: { label: "AGI", full: "Agility", desc: "accuracy & flee chance" },
     end: { label: "END", full: "Endurance", desc: "max HP & stamina" },
     per: { label: "PER", full: "Perception", desc: "ranged accuracy & better finds" },
@@ -2242,7 +2245,9 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const marksmanshipAccuracy = s.marksmanshipLevel * 2;
     staminaMaxBonus += s.fitnessLevel * 2;
 
-    const meleeDamageMult = 1 + (effAttr.str - 1) * 0.05;
+    const meleeDamageMult = 1 + (effAttr.str - 1) * MELEE_DMG_PER_STR;
+    const meleeAccuracy = (effAttr.str - 1) * MELEE_ACC_PER_STR;
+    const braceMult = 1 - (effAttr.str - 1) * BRACE_PER_STR;
     const strHpBonus = (effAttr.str - 1) * 2;
     const endHpBonus = (effAttr.end - 1) * 8;
     const endStaminaBonus = (effAttr.end - 1) * 1;
@@ -2269,7 +2274,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     safehouseDefense = Math.round(safehouseDefense * integrityMult);
 
     return { weaponDmgMult, healMult, accuracyBonus, maxStamina, craftTimeMult, defenseTotal,
-      meleeDamageMult, maxHp, perceptionAccuracy, marksmanshipAccuracy, fleeBonus, critChance, lootLuck, perceptionRareBias, sev, safehouseDefense, effAttr };
+      meleeDamageMult, meleeAccuracy, braceMult, maxHp, perceptionAccuracy, marksmanshipAccuracy, fleeBonus, critChance, lootLuck, perceptionRareBias, sev, safehouseDefense, effAttr };
   }
 
   function getWeaponStats(name) { if (name === "Bare Fists") return BARE_FISTS; return CATALOG[name] || BARE_FISTS; }
@@ -2277,7 +2282,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
   function computeAttackPercent(weaponStats, derived, zLevel) {
-    const rangedAcc = (weaponStats.kind !== "melee") ? (derived.perceptionAccuracy + derived.marksmanshipAccuracy) : 0;
+    const rangedAcc = (weaponStats.kind !== "melee") ? (derived.perceptionAccuracy + derived.marksmanshipAccuracy) : (derived.meleeAccuracy || 0);
     const pct = 55 + weaponStats.accuracy + derived.accuracyBonus + rangedAcc - zLevel * 4;
     return clamp(Math.round(pct), 10, 95);
   }
@@ -3625,6 +3630,9 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return computeAttackPercent(usedStats, derived, typeof s.combat.level === "number" ? s.combat.level : 6);
   }
 
+  // Brace: holding a melee weapon, claws and melee hits land softer (not bullets).
+  function bracing() { return getWeaponStats(s.equippedWeapon).kind === "melee"; }
+  function braced(dmg, derived) { return bracing() ? Math.max(1, Math.round(dmg * derived.braceMult)) : dmg; }
   function resolveZombieTurn(derived) {
     if (!s.combat || s.combat.hp <= 0) return;
     const zLvl = typeof s.combat.level === "number" ? s.combat.level : 8;
@@ -3632,7 +3640,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (s.combat.shooter && s.combat.ammo > 0 && s.combat.distance > 0) { resolveShot(derived); return; }
     if (s.combat.distance <= 0) {
       const rawDmg = Math.round(zLvl * 8 * (0.8 + Math.random() * 0.4) * derived.sev.dmg);
-      let dmgTaken = Math.max(1, rawDmg - derived.defenseTotal);
+      let dmgTaken = braced(Math.max(1, rawDmg - derived.defenseTotal), derived);
       if (companion && s.combat.hesitantId !== companion.id && computeCompanionAttack(companion).hasWeapon && Math.random() < 0.25) {
         const compDef = computeCompanionDefense(companion);
         const compDmgTaken = Math.max(1, rawDmg - compDef);
@@ -3919,7 +3927,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     s.combat.distance = Math.max(0, s.combat.distance - s.combat.speed);
     if (s.combat.distance <= 0) {
       const rawDmg = Math.round(zLvl * 8 * (0.8 + Math.random() * 0.4) * derived.sev.dmg);
-      const dmgTaken = Math.max(1, rawDmg - derived.defenseTotal);
+      const dmgTaken = braced(Math.max(1, rawDmg - derived.defenseTotal), derived);
       s.hp = Math.max(0, s.hp - dmgTaken);
       combatLog(`Caught mid-retreat &mdash; takes ${dmgTaken} damage!`);
       if (s.hp <= 0) { traitorEscapes(); alphaFightLost(true); patrolWitness(); s.dead = true; s.deathCount += 1; s.combat = null; addLog("Your vision fades to static...", "combat"); playSfx("player_death"); }
@@ -5701,7 +5709,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       <div class="portrait-note" id="bodyNote">${bodyNote}</div>
       ${gearBlock}
       <div class="req-list" style="margin-top:10px;">
-        Derived: ${Math.round((derived.meleeDamageMult - 1) * 100)}% melee dmg &middot; +${Math.round(derived.perceptionAccuracy + derived.marksmanshipAccuracy)} ranged acc &middot;
+        Derived: <span id="meleeDerived">+${Math.round((derived.meleeDamageMult - 1) * 100)}% melee dmg, +${derived.meleeAccuracy} melee acc, Brace -${Math.round((1 - derived.braceMult) * 100)}%</span> &middot; +${Math.round(derived.perceptionAccuracy + derived.marksmanshipAccuracy)} ranged acc &middot;
         +${Math.round(derived.fleeBonus)} flee chance &middot; ${Math.round(derived.critChance)}% crit &middot; +${Math.round(derived.lootLuck)}% bonus loot chance &middot; DEF ${derived.defenseTotal} &middot; Max HP ${derived.maxHp}
       </div>
     `;
