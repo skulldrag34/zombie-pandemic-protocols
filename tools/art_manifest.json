@@ -254,9 +254,21 @@
     },
     "worker": {
       "src": "enemies/worker.jpg"
+    },
+    "patrol_authority": {
+      "src": "enemies/patrol-authority.jpg"
+    },
+    "patrol_union": {
+      "src": "enemies/patrol-union.jpg"
+    },
+    "patrol_jackals": {
+      "src": "enemies/patrol-jackals.jpg"
+    },
+    "patrol_bloom": {
+      "src": "enemies/patrol-bloom.jpg"
     }
   },
-  "_enemies_comment": "Zombie portraits for the combat face-off, keyed by type id (see ENEMY_TYPES in index.html): resident, jogger, office, courier, worker, riot, soldier, feral, bloater, horde, patient_zero. Entry: {src, optional box}.",
+  "_enemies_comment": "Zombie portraits for the combat face-off, keyed by type id (see ENEMY_TYPES in index.html): resident, jogger, office, courier, worker, riot, soldier, feral, bloater, horde, patient_zero; faction patrol members patrol_authority, patrol_union, patrol_jackals, patrol_bloom. Entry: {src, optional box}.",
   "_companions_comment": "Companion portraits C1-C12 from the Art Prompt Pack (3:4, stored 240x320).",
   "companions": {
     "c1": {
