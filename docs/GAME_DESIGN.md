@@ -403,3 +403,14 @@ Common rules: one fictional person, waist-up, facing the viewer, gritty graphic-
 - **Jackal raider:** scavenger raider in mismatched tire-rubber and sheet-metal armour, rust-red scarf over the lower face, spray-painted jackal-ear marks on the shoulder plate, crude pistol and machete; aggressive stance.
 - **Bloom warden:** warden in a stained pale lab coat over dark tactical clothes, violet-tinted goggles pushed up, a respirator around the neck, a catch-pole in one hand and a sidearm holstered; calm, unsettling stare. No religious symbols.
 
+
+## Factions Phase 3a: HQ assaults, leader fights, broken factions
+- **When:** Hostile faction, strength 40 or less (rounded), not broken, no assault cooldown. Start from the "Assault HQ" card on the Shop tab while standing on its HQ. Cooldown per faction: 1 hour of play after any attempt.
+- **Fight ("ASSAULT: <HQ>"):** ring level = average danger of the 4 blocks around the HQ (min 1). Wave 1: 3 defenders at ring -3; wave 2: 3 at ring -2; then 2 bodyguards (ring -2) and the leader (ring -1, shooter, 4 shots, distance 8, HP 250 + 3 x strength). Leader face-off uses their shop portrait. Defenders follow patrol rules and use the faction's patrol portrait.
+- **Win:** faction broken for 3 hours of play: patrols, raids, territory growth, strength regen and shop stop; only the HQ sector stays, named "<HQ> (fallen)". +500 XP, +$400, +50 scrap, one Allied-tier item from their stock (Friendly if none), +20 standing with their rival. After 3 hours it regroups at strength 20 and standing -30 (Wary), territory radius 0.
+- **Lose or flee:** +10 strength (cap 100), -10 standing, they learn your base.
+- **Achievements:** Regime Change (break any faction, +1 STR); Kingmaker (break every faction at least once, +1 LCK).
+- **Saved per faction:** `brokenMs`, `assaultCdMs`, `timesBroken`.
+- **Changed from the proposal:** defenders fight below the ring level (proposal said +1) and the leader fires 4 shots at ring -1 (proposal: 12 shots at +2). The proposed numbers gave 0% wins for every build tested.
+- **Balance (real build, 30 fights, 5 Medkits + Sickbay):** Union HQ (ring 5) vs Jackals HQ (ring 8). L10 Hunting Rifle 100 / 0%. L10 Fire Axe 100 / 0%. L15 Hunting Rifle 100 / 33%. L15 Fire Axe 100 / 97%. L18 Precision 100 / 70%. L18 Fire Axe 100 / 100%. Without healing, L18 Precision 10% and L18 Fire Axe 45% at the Jackals HQ. HQ ring danger runs 6-10 across seeds, so most HQs are endgame fights; a close HQ is easy for L10+.
+- Suite: `tests/factions3a_test.js`.

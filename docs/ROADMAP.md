@@ -79,6 +79,8 @@ Noted during Phase 1 balancing (not Alpha-related): a fresh 1-block Medium base 
 
 **Factions Phase 1 DONE:** Continuity Authority (President Adelaide Voss), Salvage Union (Harlan Teague), Rust Jackals (Kade "Gravel" Marrow), The Bloom (Dr. Isolde Marsh; secular cult, no religious imagery). Creation setting Few (2) / Normal (3, default) / Many (4). Seeded HQs 8-15 steps out, territory radius 2, standing -100..+100 in five states, rivals, faction shops with Friendly/Allied exclusives, gifts, faction jobs, rumours. Peaceful by design. **Phase 2a DONE:** patrols by standing (attack / toll / pass / rumour / escort), armed shooters in combat, territory growth 2 to 4, Bunkhouse (squad 7). **Phase 2b DONE:** faction strength (0-100), Hostile factions find your base (patrol survives, or territory near your compound), raids (6% per Safehouse check, 1-hour cooldown, fought at home or auto-resolved). **Melee balance pass DONE:** STR adds melee damage (+8%/pt), melee accuracy (+3/pt) and Brace (-3%/pt from claws and melee hits); new Fire Axe (40 dmg, level 6). Melee now roughly matches guns from level 10. **Art:** 4 patrol portraits, Bunkhouse room card and Fire Axe are in. **Phase 3** HQ assaults, leader fights, inter-faction politics. Art to request: 4 leader portraits, 4 emblems (text fallback until then).
 
+**Factions Phase 3a DONE:** HQ assaults (Hostile, strength <=40), two defender waves + leader with bodyguards, broken for 3 h then regroups at strength 20 / Wary, Regime Change and Kingmaker achievements. **Next: Phase 3b** (rival feuds, contracts against rivals, Allied defense help) after the designer plays 3a.
+
 **Combat visuals Phase 2 (proposal later):** zombie types get gameplay quirks; pick your target within a horde.
 
 
