@@ -26,9 +26,11 @@ async function fightToEnd(w) {
   {
     const all = F(w).all();
     c.ok(Object.keys(all).every(id => all[id].strength === 60 && all[id].knowsBase === false), 'every faction starts at strength 60 and does not know your base');
+    const rnd = w.Math.random; w.Math.random = () => 0.99;   // Phase 3b: keep the hourly feud roll out of the regen check
     F(w).setStrength('authority', 40); F(w).advance(3600000);
     c.ok(Math.abs(all.authority.strength - 45) < 0.01, `strength recovers 5 per hour of play (${all.authority.strength})`);
     F(w).setStrength('authority', 99); F(w).advance(3600000);
+    w.Math.random = rnd;
     c.ok(all.authority.strength === 100, 'and caps at 100');
   }
   done(s);

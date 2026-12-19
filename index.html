@@ -1155,6 +1155,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const LEADER_HP_BASE = 250, LEADER_HP_PER_STRENGTH = 3, LEADER_AMMO = 4, LEADER_DISTANCE = 8;   // a few shots, then the leader charges
   const ASSAULT_WAVE_OFFSET = [-3, -2], ASSAULT_GUARD_OFFSET = -2, ASSAULT_LEADER_OFFSET = -1;   // levels relative to the danger around the HQ
   const ASSAULT_WIN = { xp: 500, cash: 400, scrap: 50, rivalStanding: 20 };
+  // Phase 3b: feuds between rivals, contracts on a rival's patrols, Allied help against raids.
+  const FEUD_INTERVAL_MS = 60 * 60 * 1000, FEUD_CHANCE = 0.25, FEUD_LOSS_LOSER = 12, FEUD_LOSS_WINNER = 4, FEUD_FLOOR = 15;
+  const CONTRACT_CHANCE = 0.35, CONTRACT_XP = 150, CONTRACT_CASH = 120, CONTRACT_GAIN_MIN = 10, CONTRACT_GAIN_SPAN = 5, CONTRACT_AMBUSH_PENALTY = 5;
+  const ALLIED_RAID_DEFENSE = 20, ALLIED_RAID_SIZE_CUT = 1;
   const ASSAULT_FAIL_STRENGTH = 10, ASSAULT_FAIL_STANDING = 10;
   const BROKEN_MS = 3 * 3600000, REGROUP_STRENGTH = 20, REGROUP_STANDING = -30;   // back after 3 hours of play, weak and Wary
   const FACTION_MEMBER = { authority: "Authority trooper", union: "Union guard", jackals: "Jackal raider", bloom: "Bloom warden" };
@@ -1237,7 +1241,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     living_legend: { str: 1, agi: 1, end: 1, per: 1, lck: 1 },
     patient_zero: { str: 1, agi: 1, end: 1, per: 1, lck: 1 },
     trust_no_one: { per: 1 }, turncoat: { lck: 1 }, pack_breaker: { end: 1 },
-    regime_change: { str: 1 }, kingmaker: { lck: 1 }
+    regime_change: { str: 1 }, kingmaker: { lck: 1 }, proxy_war: { per: 1 }
   };
 
   const ACHIEVEMENTS = [
@@ -1272,7 +1276,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     { id: "turncoat", name: "Turncoat", desc: "Turn one of the Alpha's spies into a double agent.", bonus: "+1 LCK", check: s => s.doubleAgentsTurned >= 1 },
     { id: "pack_breaker", name: "Pack Breaker", desc: "Kill an Alpha in its lair.", bonus: "+1 END", check: s => (s.alphaKills || 0) >= 1 },
     { id: "regime_change", name: "Regime Change", desc: "Storm a faction's HQ and break them.", bonus: "+1 STR", check: s => !!s.factions && Object.values(s.factions).some(f => (f.timesBroken || 0) >= 1) },
-    { id: "kingmaker", name: "Kingmaker", desc: "Break every faction in your world at least once.", bonus: "+1 LCK", check: s => !!s.factions && Object.keys(s.factions).length > 0 && Object.values(s.factions).every(f => (f.timesBroken || 0) >= 1) }
+    { id: "kingmaker", name: "Kingmaker", desc: "Break every faction in your world at least once.", bonus: "+1 LCK", check: s => !!s.factions && Object.keys(s.factions).length > 0 && Object.values(s.factions).every(f => (f.timesBroken || 0) >= 1) },
+    { id: "proxy_war", name: "Proxy War", desc: "Complete 3 contracts against a faction's rival.", bonus: "+1 PER", check: s => (s.contractsDone || 0) >= 3 }
   ];
 
   // --- AUDIO (Web Audio API, fully procedural, no asset files) ---
@@ -2161,7 +2166,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       kills: 0, turns: 0, dead: false, deathCount: 0,
       combat: null,
       roster: [], companionEverRecruited: false,
-      pendingNpc: null, pendingPatrol: null, escortMoves: 0, patrolKills: 0, raidCooldownMs: 0, raidsRepelled: 0,
+      pendingNpc: null, pendingPatrol: null, escortMoves: 0, patrolKills: 0, raidCooldownMs: 0, raidsRepelled: 0, feudMs: 0, contractsDone: 0,
       fleeSuccesses: 0, hasCrit: false, hadCloseCallWin: false,
       questStage: "none", patientZeroCoords: null,
       achievements: new Set(),
@@ -2664,7 +2669,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     launchRaid: id => { launchRaid(id); render(); }, autoRaid: id => { const o = autoResolveRaid(id); render(); return o; }, safehouseCheck: () => { s.lastSafehouseCheck = 0; checkSafehouseEvent(Date.now()); render(); },
     flee: () => attemptFlee(), defense: () => computeDerived().safehouseDefense,
     assaultBlock: id => assaultBlock(id), assault: id => startAssault(id), assaultLevel: id => assaultLevel(id), assaultLevels: id => assaultLevels(id), leaderHp: id => leaderHp(id),
-    winAssault: id => { s.combat = { patrol: id, isAssault: true, queue: [] }; winAssault(id); }
+    winAssault: id => { s.combat = { patrol: id, isAssault: true, queue: [] }; winAssault(id); },
+    feudPairs: () => feudPairs(), rollFeuds: () => { rollFeuds(); render(); }, clash: (a, b, w) => { const r = feudClash(a, b, w); render(); return r; },
+    alliedAgainst: id => alliedAgainst(id), offerContract: id => { const sec = sectorAt(s.x, s.y); s.vendorQuests[`${s.x},${s.y}`] = Object.assign(makeContract(id), { factionId: id }); render(); return sec.factionHq; },
+    contractEligible: id => contractEligible(id), patrolWiped: id => { patrolDefeated(id); checkAchievements(); render(); }, letGo: () => letPatrolGo(), fightPending: () => fightPatrol(false),
+    raidSize: id => RAID_SIZE - (alliedAgainst(id) ? ALLIED_RAID_SIZE_CUT : 0)
   };
 
   function startTraitorCombat(c, line) {
@@ -2980,7 +2989,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return out;
   }
   function newFactionRecord(id, site) {
-    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0, strength: FACTION_STRENGTH_START, knowsBase: false, brokenMs: 0, assaultCdMs: 0, timesBroken: 0 };
+    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0, strength: FACTION_STRENGTH_START, knowsBase: false, brokenMs: 0, assaultCdMs: 0, timesBroken: 0, lastClash: null };
   }
   function buildFactions(seed, setting) {
     const sites = factionSites(seed, setting);
@@ -3016,6 +3025,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       f.brokenMs = num(r.brokenMs, 0, BROKEN_MS, 0);
       f.assaultCdMs = num(r.assaultCdMs, 0, ASSAULT_COOLDOWN_MS, 0);
       f.timesBroken = Math.round(num(r.timesBroken, 0, 1000, 0));
+      f.lastClash = r.lastClash && FACTIONS[r.lastClash.vs] ? { vs: r.lastClash.vs, won: r.lastClash.won === true } : null;
     });
     // A hand-edited save could claim overlapping territories: shrink the later one until they fit.
     const ids = Object.keys(out);
@@ -3034,7 +3044,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         standing: f.standing, discovered: !!f.discovered, spendUsed: f.spendUsed, giftUsed: f.giftUsed, spendBank: f.spendBank,
         windowLeftMs: f.windowEnd > now ? f.windowEnd - now : 0, fragLeftMs: f.fragReadyAt > now ? f.fragReadyAt - now : 0, jobs: f.jobs,
         radius: f.radius, growMs: Math.round(f.growMs), strength: Math.round(f.strength * 100) / 100, knowsBase: !!f.knowsBase,
-        brokenMs: Math.round(f.brokenMs || 0), assaultCdMs: Math.round(f.assaultCdMs || 0), timesBroken: f.timesBroken || 0
+        brokenMs: Math.round(f.brokenMs || 0), assaultCdMs: Math.round(f.assaultCdMs || 0), timesBroken: f.timesBroken || 0,
+        lastClash: f.lastClash ? { vs: f.lastClash.vs, won: !!f.lastClash.won } : null
       };
     });
     return out;
@@ -3079,6 +3090,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function advanceFactions(dt) {
     if (!s.factions || !dt) return;
     s.raidCooldownMs = Math.max(0, (s.raidCooldownMs || 0) - dt);
+    s.feudMs = (s.feudMs || 0) + dt;
+    if (s.feudMs >= FEUD_INTERVAL_MS) { s.feudMs -= FEUD_INTERVAL_MS; rollFeuds(); }
     Object.keys(s.factions).forEach(id => {
       const f = s.factions[id];
       f.assaultCdMs = Math.max(0, (f.assaultCdMs || 0) - dt);
@@ -3092,6 +3105,66 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       if (!factionCanGrow(id)) return;
       f.radius += 1;
       if (f.discovered) addLog(`The ${FACTIONS[id].name} push their territory out to ${f.radius} blocks around their ${FACTIONS[id].hq}.`, "story");
+    });
+  }
+  // --- FEUDS (Phase 3b) ---
+  // Each rival pair on the map, once per play-hour: a 25% clash. Odds follow strength.
+  function feudPairs() {
+    const out = [];
+    Object.keys(s.factions || {}).forEach(a => {
+      const b = FACTIONS[a].rival;
+      if (s.factions[b] && a < b && FACTIONS[b].rival === a) out.push([a, b]);
+    });
+    return out;
+  }
+  function rollFeuds() {
+    feudPairs().forEach(([a, b]) => {
+      if (s.factions[a].brokenMs > 0 || s.factions[b].brokenMs > 0) return;
+      if (Math.random() < FEUD_CHANCE) feudClash(a, b);
+    });
+  }
+  function feudHit(id, loss) {
+    const f = s.factions[id];
+    f.strength = Math.min(f.strength, Math.max(FEUD_FLOOR, f.strength - loss));
+  }
+  function feudClash(a, b, forceWinner) {
+    const fa = s.factions[a], fb = s.factions[b];
+    const total = Math.max(1, fa.strength + fb.strength);
+    const winner = forceWinner || (Math.random() < fa.strength / total ? a : b);
+    const loser = winner === a ? b : a;
+    feudHit(loser, FEUD_LOSS_LOSER); feudHit(winner, FEUD_LOSS_WINNER);
+    s.factions[winner].lastClash = { vs: loser, won: true };
+    s.factions[loser].lastClash = { vs: winner, won: false };
+    if (fa.discovered || fb.discovered) {
+      const nm = id => s.factions[id].discovered ? `the ${FACTIONS[id].name}` : "an unknown faction";
+      const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+      addLog(`${cap(nm(winner))} clashed with ${nm(loser)} and came out on top. Both sides took losses.`, "story");
+    }
+    return winner;
+  }
+  // The Allied faction (if any) whose rival is this raider: their guards help at home.
+  function alliedAgainst(id) {
+    const ally = FACTIONS[id] && FACTIONS[id].rival;
+    return ally && s.factions[ally] && s.factions[ally].brokenMs <= 0 && FACTIONS[ally].rival === id && factionState(ally) === "Allied" ? ally : null;
+  }
+  // --- CONTRACTS (Phase 3b) ---
+  function activeContractOn(target) {
+    return Object.values(s.vendorQuests || {}).some(q => q.status === "active" && q.type === "contract" && q.target === target && (q.progress || 0) < q.countNeeded);
+  }
+  function makeContract(facId) {
+    const target = FACTIONS[facId].rival;
+    const n = Math.random() < 0.5 ? 1 : 2;
+    return { type: "contract", target, countNeeded: n, progress: 0, rewardXp: CONTRACT_XP * n, rewardCash: CONTRACT_CASH * n, rewardRepGain: 0, factionId: facId, status: "offered" };
+  }
+  function contractEligible(facId) {
+    const rival = FACTIONS[facId].rival, r = s.factions[rival];
+    return FACTION_RANK[factionState(facId)] >= FACTION_RANK.Friendly && !!r && r.discovered && !(r.brokenMs > 0);
+  }
+  function advanceContracts(target, full) {
+    Object.values(s.vendorQuests || {}).forEach(q => {
+      if (q.status !== "active" || q.type !== "contract" || q.target !== target || q.progress >= q.countNeeded) return;
+      q.progress = full ? q.countNeeded : q.progress + 1;
+      if (q.progress >= q.countNeeded) addLog(`Contract for the ${FACTIONS[q.factionId].name} fulfilled. Return to their HQ to collect.`, "story");
     });
   }
   // --- FINDING YOUR BASE ---
@@ -3128,7 +3201,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   }
   function startRaidCombat(id) {
     const level = raidLevel(id);
-    startPatrolCombat(id, level, RAID_SIZE, `RAID! ${RAID_SIZE} ${FACTIONS[id].name} fighters (level ${level}) storm the Safehouse!`);
+    const ally = alliedAgainst(id), size = RAID_SIZE - (ally ? ALLIED_RAID_SIZE_CUT : 0);
+    startPatrolCombat(id, level, size, `RAID! ${size} ${FACTIONS[id].name} fighters (level ${level}) storm the Safehouse!${ally ? ` ${FACTIONS[ally].name} guards cut one down at the gate.` : ""}`);
     s.combat.isRaid = true;
     s.combat.isSafehouseDefense = true;
     playSfx("safehouse_alarm");
@@ -3153,7 +3227,9 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   // Raid outcome when the raiders hit the Safehouse without you: their threat against your Safehouse Defense.
   function autoResolveRaid(id) {
     const F = FACTIONS[id];
-    const threat = raidThreat(id), defense = computeDerived().safehouseDefense;
+    const ally = alliedAgainst(id);
+    const threat = raidThreat(id), defense = computeDerived().safehouseDefense + (ally ? ALLIED_RAID_DEFENSE : 0);
+    if (ally) addLog(`${FACTIONS[ally].name} guards stand with your defenders against the ${F.name} (+${ALLIED_RAID_DEFENSE} defense).`, "story");
     const outcome = defense >= threat ? "repelled" : (defense >= threat * 0.5 ? "barely" : "overrun");
     if (outcome === "repelled") { raidRepelled(id, false); guardsAfterAttack("repelled", raidLevel(id)); return outcome; }
     playSfx("safehouse_alarm");
@@ -3353,6 +3429,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     f.brokenMs = BROKEN_MS;
     f.timesBroken = (f.timesBroken || 0) + 1;
     f.strength = 0;
+    advanceContracts(id, true);
     gainXp(ASSAULT_WIN.xp);
     s.cash += ASSAULT_WIN.cash; s.totalCashEarned = (s.totalCashEarned || 0) + ASSAULT_WIN.cash;
     addScrap(ASSAULT_WIN.scrap);
@@ -3422,6 +3499,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       addLog(`A ${F.name} patrol of ${size} blocks the road and demands $${s.pendingPatrol.toll} to pass.`, "combat");
       return;
     }
+    if (activeContractOn(id)) {
+      s.pendingPatrol = { faction: id, level, size, toll: 0, contract: true };
+      addLog(`A ${F.name} patrol of ${size} crosses your path. You have a contract on them.`, "combat");
+      return;
+    }
     if (st === "Allied") {
       s.escortMoves = PATROL_ESCORT_MOVES;
       addLog(`A ${F.name} patrol falls in beside you. They'll keep the dead off you for ${PATROL_ESCORT_MOVES} moves.`, "story");
@@ -3439,10 +3521,23 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     playSfx("coin");
     render();
   }
+  function letPatrolGo() {
+    const p = s.pendingPatrol;
+    if (!p || !p.contract) return;
+    s.pendingPatrol = null;
+    addLog(`You let the ${FACTIONS[p.faction].name} patrol walk on.`, "system");
+    render();
+  }
   function fightPatrol(slipping) {
     const p = s.pendingPatrol;
     if (!p || s.dead || s.combat) return;
     s.pendingPatrol = null;
+    if (p.contract) {
+      changeStanding(p.faction, -CONTRACT_AMBUSH_PENALTY);
+      startPatrolCombat(p.faction, p.level, p.size, `You open fire on the ${FACTIONS[p.faction].name} patrol. Contract work (standing -${CONTRACT_AMBUSH_PENALTY}).`);
+      render();
+      return;
+    }
     startPatrolCombat(p.faction, p.level, p.size, slipping ? `You try to slip past the ${FACTIONS[p.faction].name}. They open fire!` : `You refuse the toll. The ${FACTIONS[p.faction].name} patrol opens fire!`);
     render();
   }
@@ -3467,6 +3562,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const item = pool[Math.floor(Math.random() * pool.length)];
       if (item) { s.inventory[item.name] = (s.inventory[item.name] || 0) + 1; loot += ` and a ${item.name}`; }
     }
+    advanceContracts(id, false);
     addLog(`The ${F.name} patrol is wiped out. You strip ${loot} from the bodies. Standing with the ${F.name} -${PATROL_KILL_PENALTY}${s.factions[F.rival] ? `; the ${FACTIONS[F.rival].name} approve (+${PATROL_RIVAL_BONUS})` : ""}.`, "combat");
   }
   function foeName() {
@@ -3525,7 +3621,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function vendorQuestLabel(key) {
     const q = s.vendorQuests && s.vendorQuests[key];
     if (!q || (q.status !== "offered" && q.status !== "active")) return "";
-    const what = q.type === "fetch" ? `bring ${q.qtyNeeded} ${q.itemName}` : `kill ${q.countNeeded} zombies of level ${q.zombieLevelMin}+${q.factionId ? " near their HQ" : ""} (${q.progress || 0}/${q.countNeeded})`;
+    const what = q.type === "contract" ? `wipe out ${q.countNeeded} ${FACTIONS[q.target].name} patrol${q.countNeeded === 1 ? "" : "s"} (${q.progress || 0}/${q.countNeeded})` : q.type === "fetch" ? `bring ${q.qtyNeeded} ${q.itemName}` : `kill ${q.countNeeded} zombies of level ${q.zombieLevelMin}+${q.factionId ? " near their HQ" : ""} (${q.progress || 0}/${q.countNeeded})`;
     return q.status === "offered" ? `job on offer: ${what}` : (vendorQuestReady(q) ? `job ready to hand in: ${what}` : `job taken: ${what}`);
   }
   function rollVendorQuest() {
@@ -3538,7 +3634,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const facId = sector.factionHq;
     if (facId && factionRefuses(facId)) return;
     if (Math.random() < (facId ? FACTION_JOB_CHANCE : VENDOR_QUEST_CHANCE)) {
-      const q = generateVendorQuest(facId && factionState(facId) === "Wary");   // Wary factions only trust you with supply runs
+      const q = facId && contractEligible(facId) && Math.random() < CONTRACT_CHANCE ? makeContract(facId)
+        : generateVendorQuest(facId && factionState(facId) === "Wary");   // Wary factions only trust you with supply runs
       if (facId) { q.factionId = facId; q.rewardRepGain = 0; }
       s.vendorQuests[key] = q;
       addLog(`${sector.shopName} has a job posted, if you're interested.`, "system");
@@ -3562,6 +3659,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   }
 
   function describeVendorQuest(quest) {
+    if (quest.type === "contract") return `contract: wipe out ${quest.countNeeded} ${FACTIONS[quest.target].name} patrol${quest.countNeeded === 1 ? "" : "s"}`;
     if (quest.type === "fetch") return `bring ${quest.qtyNeeded}x ${quest.itemName}`;
     return `kill ${quest.countNeeded} level ${quest.zombieLevelMin}+ zombies${quest.factionId ? " near their HQ" : ""}`;
   }
@@ -3586,8 +3684,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     s.totalVendorQuestsCompleted += 1;
     let rewardMsg;
     if (quest.factionId && s.factions[quest.factionId]) {
-      const gain = FACTION_JOB_GAIN_MIN + Math.floor(Math.random() * FACTION_JOB_GAIN_SPAN);
+      const isContract = quest.type === "contract";
+      const gain = isContract ? CONTRACT_GAIN_MIN + Math.floor(Math.random() * CONTRACT_GAIN_SPAN) : FACTION_JOB_GAIN_MIN + Math.floor(Math.random() * FACTION_JOB_GAIN_SPAN);
       s.factions[quest.factionId].jobs += 1;
+      if (isContract) s.contractsDone = (s.contractsDone || 0) + 1;
       rewardMsg = `Job done for the ${FACTIONS[quest.factionId].name}: +${quest.rewardXp} XP, +$${quest.rewardCash}, standing +${gain}.`;
       gainStanding(quest.factionId, gain);
     } else {
@@ -4085,6 +4185,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   // --- FIELD ACTIONS ---
   function move(dir) {
     if (s.dead || s.combat) return;
+    if (s.pendingPatrol && s.pendingPatrol.contract) { s.pendingPatrol = null; addLog("You let the patrol walk on.", "system"); }
     if (s.pendingPatrol) { fightPatrol(true); return; }
     if (s.pendingNpc) { addLog(`${s.pendingNpc.name} was left behind.`, "system"); s.pendingNpc = null; }
     if (s.stamina < 1) { addLog("Not enough stamina to move.", "system"); render(); return; }
@@ -4122,7 +4223,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
 
   function scavenge() {
     if (s.dead || s.combat) return;
-    if (s.pendingPatrol) { addLog("Not with a patrol watching you. Pay the toll or fight.", "system"); render(); return; }
+    if (s.pendingPatrol) { addLog(s.pendingPatrol.contract ? "Not with a patrol in sight. Fight them or let them go." : "Not with a patrol watching you. Pay the toll or fight.", "system"); render(); return; }
     if (s.stamina < 2) { addLog("Not enough stamina to scavenge.", "system"); render(); return; }
     s.stamina -= 2; s.turns += 1;
     const derived = computeDerived();
@@ -4513,7 +4614,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       alpha: s.alpha,
       traitorsDefeated: s.traitorsDefeated, doubleAgentsTurned: s.doubleAgentsTurned,
       alphaKills: s.alphaKills || 0, alphaRespawnMs: s.alphaRespawnMs || 0, lastAlphaName: s.lastAlphaName || null,
-      factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0, raidCooldownMs: Math.round(s.raidCooldownMs || 0), raidsRepelled: s.raidsRepelled || 0,
+      factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0, raidCooldownMs: Math.round(s.raidCooldownMs || 0), raidsRepelled: s.raidsRepelled || 0, feudMs: Math.round(s.feudMs || 0), contractsDone: s.contractsDone || 0,
       craftQueue: s.craftQueue, buildQueue: s.buildQueue,
       kills: s.kills, turns: s.turns, deathCount: s.deathCount,
       roster: s.roster, companionEverRecruited: s.companionEverRecruited,
@@ -4668,6 +4769,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     fresh.patrolKills = Math.max(0, Math.floor(Number(data.patrolKills) || 0));
     fresh.raidCooldownMs = Math.max(0, Math.min(RAID_COOLDOWN_MS, Number(data.raidCooldownMs) || 0));
     fresh.raidsRepelled = Math.max(0, Math.floor(Number(data.raidsRepelled) || 0));
+    fresh.feudMs = Math.max(0, Math.min(FEUD_INTERVAL_MS, Number(data.feudMs) || 0));
+    fresh.contractsDone = Math.max(0, Math.floor(Number(data.contractsDone) || 0));
     fresh.craftQueue = sanitizeCraftQueue(data.craftQueue);
     fresh.buildQueue = sanitizeBuildQueue(data.buildQueue, Object.keys(fresh.claimedBlocks || {}));
     fresh.lastApRegen = Date.now(); fresh.lastGardenTick = Date.now(); fresh.lastSafehouseCheck = Date.now(); fresh.lastClaimTick = Date.now(); fresh.lastCompanionHealTick = Date.now(); fresh.lastSafehouseRepairTick = Date.now();
@@ -4918,7 +5021,24 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const p = s.pendingPatrol;
     if (!p || s.combat || s.dead) { wrap.innerHTML = ""; return; }
     const F = FACTIONS[p.faction];
-    const key = `${p.faction}|${p.toll}|${s.cash >= p.toll}`;
+    const key = `${p.faction}|${p.toll}|${s.cash >= p.toll}|${!!p.contract}`;
+    if (p.contract) {
+      if (wrap.getAttribute("data-key") === key && wrap.firstChild) return;
+      wrap.setAttribute("data-key", key);
+      wrap.innerHTML = `<div class="npc-card patrol-card" data-patrol-contract="${p.faction}" style="border-color:${F.color};">
+      <div class="info">
+        <div class="title" style="color:${F.color};">CONTRACT TARGET: ${F.name.toUpperCase()} PATROL</div>
+        <div class="desc">A patrol of ${p.size} (level ${p.level}, some armed with rifles) hasn't seen you as a threat. Attacking them costs ${CONTRACT_AMBUSH_PENALTY} extra standing with the ${F.name}. Moving on lets them go.</div>
+      </div>
+      <div class="btns">
+        <button class="mini-btn danger2" id="btnFightPatrol">FIGHT</button>
+        <button class="mini-btn" id="btnLetPatrolGo">LET THEM GO</button>
+      </div>
+    </div>`;
+      document.getElementById("btnFightPatrol").addEventListener("click", () => fightPatrol(false));
+      document.getElementById("btnLetPatrolGo").addEventListener("click", letPatrolGo);
+      return;
+    }
     if (wrap.getAttribute("data-key") === key && wrap.firstChild) return;
     wrap.setAttribute("data-key", key);
     wrap.innerHTML = `<div class="npc-card patrol-card" data-patrol-standoff="${p.faction}" style="border-color:${F.color};">
@@ -5506,7 +5626,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       barricadeBody += `<div class="req-list">Barricade fully reinforced.</div>`;
     }
     const raidIds = Object.keys(s.factions || {}).filter(id => s.factions[id].knowsBase && factionState(id) === "Hostile");
-    if (raidIds.length) barricadeBody += `<div class="req-list" id="raidRisk" style="color:var(--blood);">Raid risk: ${raidIds.map(id => `${FACTIONS[id].name} (threat ${Math.round(raidThreat(id))})`).join(", ")}${s.raidCooldownMs > 0 ? ` &middot; next raid possible in ${Math.ceil(s.raidCooldownMs / 60000)} min` : ""}</div>`;
+    if (raidIds.length) barricadeBody += `<div class="req-list" id="raidRisk" style="color:var(--blood);">Raid risk: ${raidIds.map(id => `${FACTIONS[id].name} (threat ${Math.round(raidThreat(id))}${alliedAgainst(id) ? `, ${FACTIONS[alliedAgainst(id)].name} guards +${ALLIED_RAID_DEFENSE}` : ""})`).join(", ")}${s.raidCooldownMs > 0 ? ` &middot; next raid possible in ${Math.ceil(s.raidCooldownMs / 60000)} min` : ""}</div>`;
     defenseCard.innerHTML = barricadeBody;
     list.appendChild(defenseCard);
     const barricadeBtn = document.getElementById("btnBarricade");
@@ -5724,7 +5844,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (quest && quest.status === "offered") {
       html += `<div class="quest-card" style="border-color:var(--amber);">
         <div class="title" style="color:var(--amber);">JOB AVAILABLE</div>
-        <div class="desc">${describeVendorQuest(quest)}. Reward: +${quest.rewardXp} XP, +$${quest.rewardCash}, ${quest.factionId ? `standing +${FACTION_JOB_GAIN_MIN} to +${FACTION_JOB_GAIN_MIN + FACTION_JOB_GAIN_SPAN - 1}` : "reputation gain"}.</div>
+        <div class="desc">${describeVendorQuest(quest)}. Reward: +${quest.rewardXp} XP, +$${quest.rewardCash}, ${quest.type === "contract" ? `standing +${CONTRACT_GAIN_MIN} to +${CONTRACT_GAIN_MIN + CONTRACT_GAIN_SPAN - 1}. Their patrols will stop for you to fight while the contract is open` : quest.factionId ? `standing +${FACTION_JOB_GAIN_MIN} to +${FACTION_JOB_GAIN_MIN + FACTION_JOB_GAIN_SPAN - 1}` : "reputation gain"}.</div>
         <div class="row-btns">
           <button class="mini-btn" id="btnAcceptQuest">accept</button>
           <button class="mini-btn danger2" id="btnDeclineQuest">decline</button>
@@ -5732,7 +5852,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       </div>`;
     } else if (quest && quest.status === "active") {
       const satisfied = quest.type === "fetch" ? fetchQuestSatisfied(quest) : quest.progress >= quest.countNeeded;
-      const progressText = quest.type === "fetch"
+      const progressText = quest.type === "contract" ? `${quest.progress}/${quest.countNeeded} ${FACTIONS[quest.target].name} patrols wiped out`
+        : quest.type === "fetch"
         ? `${Math.min(quest.qtyNeeded, s.inventory[quest.itemName] || 0)}/${quest.qtyNeeded} ${quest.itemName} carried`
         : `${quest.progress}/${quest.countNeeded} level ${quest.zombieLevelMin}+ zombies killed`;
       html += `<div class="quest-card" style="border-color:var(--cyan);">
@@ -5904,6 +6025,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         <div>Unlocks: ${unlocks.join(", ")}</div>
         ${rival ? `<div>Rival: ${rival}. Standing you earn here costs half as much with them.</div>` : ""}
         <div>Strength: <span style="color:var(--text);">${Math.round(f.strength)}/${FACTION_STRENGTH_MAX}</span>${f.strength < FACTION_WEAK_STRENGTH ? " (weakened: smaller patrols, slower growth)" : ""}</div>
+        ${f.lastClash ? `<div data-last-clash="${id}">Last clash with ${s.factions[f.lastClash.vs] && s.factions[f.lastClash.vs].discovered ? `the ${FACTIONS[f.lastClash.vs].name}` : "their rival"}: ${f.lastClash.won ? "won" : "lost"}.</div>` : ""}
+        ${alliedAgainst(F.rival) === id ? `<div data-allied-help="${id}" style="color:var(--toxic);">Allied: their guards help against ${FACTIONS[F.rival].name} raids (+${ALLIED_RAID_DEFENSE} defense, one fewer raider at home).</div>` : ""}
         ${f.brokenMs > 0 ? `<div data-broken="${id}" style="color:var(--toxic);">BROKEN: their HQ has fallen. They regroup in ${Math.ceil(f.brokenMs / 60000)} min of play.</div>` : ""}
         ${f.knowsBase ? `<div data-knows-base="${id}" style="color:${st === "Hostile" ? "var(--blood)" : "var(--amber)"};">They know where your Safehouse is.${st === "Hostile" ? " Expect raids." : " No raids unless they turn Hostile."}</div>` : ""}
         <div>Jobs done: ${f.jobs}</div>

@@ -414,3 +414,11 @@ Common rules: one fictional person, waist-up, facing the viewer, gritty graphic-
 - **Changed from the proposal:** defenders fight below the ring level (proposal said +1) and the leader fires 4 shots at ring -1 (proposal: 12 shots at +2). The proposed numbers gave 0% wins for every build tested.
 - **Balance (real build, 30 fights, 5 Medkits + Sickbay):** Union HQ (ring 5) vs Jackals HQ (ring 8). L10 Hunting Rifle 100 / 0%. L10 Fire Axe 100 / 0%. L15 Hunting Rifle 100 / 33%. L15 Fire Axe 100 / 97%. L18 Precision 100 / 70%. L18 Fire Axe 100 / 100%. Without healing, L18 Precision 10% and L18 Fire Axe 45% at the Jackals HQ. HQ ring danger runs 6-10 across seeds, so most HQs are endgame fights; a close HQ is easy for L10+.
 - Suite: `tests/factions3a_test.js`.
+
+## Factions Phase 3b: feuds, contracts, Allied help
+- **Feuds:** every hour of play (`feudMs`, saved), each rival pair on the map (Authority-Jackals, Union-Bloom; both present, neither broken) has a 25% clash. Winner chance = own strength / both. Loser -12, winner -4, never below 15 (a faction already under 15 isn't raised). `lastClash` per faction is saved and shown on the Squad card; logged when either side is discovered.
+  - Sim (10 h, no player, regen 5/h): 60/60 ends ~88/88; 30/60 ends ~58/91 (weaker side at or under 40 in 15% of runs); 20/20 ends ~51/51. Feuds add pressure but don't do your work.
+- **Contracts:** a Friendly or Allied faction whose rival is discovered and not broken posts a contract for 35% of its jobs: wipe out 1-2 rival patrols. +150 XP and +$120 per patrol; hand-in standing +10 to +14 (the usual half-share loss with the rival applies). While a contract is active, a Neutral/Friendly/Allied target patrol stops you: Fight (extra -5 standing with them) or Let them go (moving on also lets them go). Hostile and Wary patrols work as before and count. Breaking the target by HQ assault fulfils the contract. `contractsDone` saved.
+- **Proxy War:** 3 contracts, +1 PER.
+- **Allied help:** Allied with a faction (not broken) means its rival's raids meet +20 Safehouse Defense when you're away, and 2 raiders instead of 3 at home. Raid-risk line and Squad card say so. Zombie attacks unchanged.
+- Suite: `tests/factions3b_test.js`.
