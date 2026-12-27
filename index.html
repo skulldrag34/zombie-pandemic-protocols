@@ -136,6 +136,13 @@
   .cell.d3 { background: #2a180e; } .cell.d4 { background: #2e130f; } .cell.d5 { background: #300c0c; }
   .cell.boss { border-color: var(--purple); box-shadow: 0 0 6px rgba(154,111,217,0.6) inset; }
   .cell.claimed { border-color: var(--amber); }
+  #minimap .home, #wmapGrid .home { background: #e8efdc; border-color: #fff; color: #10160f; }
+  #minimap .home.player, #wmapGrid .home.player { color: #10160f; font-weight: bold; box-shadow: 0 0 0 2px var(--toxic); }
+  .home .shopdot, .home .questdot { color: #10160f; text-shadow: none; }
+  #wmapGrid .home.selected { box-shadow: 0 0 0 2px var(--amber); }
+  .home-ico { width: 72%; height: 72%; display: block; fill: currentColor; }
+  .home-pointer { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font-size: 10.5px; color: #e8efdc; }
+  .home-pointer svg { width: 14px; height: 14px; flex: none; fill: currentColor; }
   .shopdot { position: absolute; top: 0; right: 1px; font-size: 7px; color: var(--amber); }
   .questdot { position: absolute; top: 0; left: 1px; font-size: 9px; font-weight: bold; line-height: 1; text-shadow: 0 0 3px #000; }
   .questdot.offer { color: var(--amber); } .questdot.taken { color: var(--text); } .questdot.ready { color: var(--toxic); }
@@ -526,6 +533,7 @@
       <div class="panel panel-map">
         <div class="panel-label">SCOUTED SECTORS</div>
         <div class="minimap" id="minimap"></div>
+        <div class="home-pointer" id="homePointer"></div>
         <div class="legend" id="mapLegend"></div>
       </div>
       <div class="panel panel-log">
@@ -626,6 +634,7 @@
         <input type="number" id="wmapJumpX" placeholder="x" />
         <input type="number" id="wmapJumpY" placeholder="y" />
         <button class="mini-btn" id="wmapJumpBtn">go</button>
+        <button class="mini-btn" id="wmapHomeBtn">safehouse</button>
       </div>
       <div class="wmap-viewport" id="wmapViewport">
         <div class="wmap-grid" id="wmapGrid"></div>
@@ -5081,7 +5090,29 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     cell.setAttribute("data-faction-cell", t.id);
   }
 
+  // --- SAFEHOUSE MARKER --- the only solid light tile on either map.
+  const HOME_ICON = '<svg class="home-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 1 8h2v6.5h3.6V10h2.8v4.5H13V8h2z"/></svg>';
+  function decorateHomeCell(cell, x, y) {
+    if (x !== 0 || y !== 0) return;
+    cell.classList.add("home");
+    cell.title = s.x === 0 && s.y === 0 ? "Safehouse \u2014 you are here" : (cell.title || "Safehouse");
+    if (cell.classList.contains("player")) return;
+    if (cell.firstChild && cell.firstChild.nodeType === 3) cell.firstChild.remove(); // the type letter; vendor and job markers stay
+    cell.insertAdjacentHTML("afterbegin", HOME_ICON);
+  }
+  // Arrow and block count back to [0,0], since the minimap only reaches 2 blocks out.
+  function renderHomePointer() {
+    const el = document.getElementById("homePointer");
+    if (s.x === 0 && s.y === 0) { el.textContent = "At the Safehouse"; return; }
+    const parts = [];
+    if (s.y !== 0) parts.push(`${Math.abs(s.y)} ${s.y > 0 ? "S" : "N"}`);
+    if (s.x !== 0) parts.push(`${Math.abs(s.x)} ${s.x > 0 ? "W" : "E"}`);
+    const deg = Math.round(Math.atan2(-s.x, -s.y) * 180 / Math.PI);
+    el.innerHTML = `<svg viewBox="0 0 16 16" style="transform:rotate(${deg}deg)" aria-hidden="true"><path d="M8 1 14 14 8 11 2 14z"/></svg><span>Safehouse: ${parts.join(", ")}</span>`;
+  }
+
   function renderMinimap() {
+    renderHomePointer();
     const mm = document.getElementById("minimap");
     mm.innerHTML = "";
     for (let dy = 2; dy >= -2; dy--) {
@@ -5111,10 +5142,12 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
           cell.innerHTML = hqGlyph(hid); cell.title = `${FACTIONS[hid].name} \u2014 ${FACTIONS[hid].hq}`;
         }
         decorateFactionCell(cell, cx, cy);
+        decorateHomeCell(cell, cx, cy);
         mm.appendChild(cell);
       }
     }
     document.getElementById("mapLegend").innerHTML = `
+      <span><i style="background:#e8efdc;border-color:#fff"></i>Safehouse</span>
       <span><i style="background:#14210f"></i>Safe/Low</span>
       <span><i style="background:#241f10"></i>Moderate</span>
       <span><i style="background:#300c0c"></i>High danger</span>
@@ -5200,6 +5233,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
           cell.addEventListener("click", () => selectMapSector(cx, cy));
         }
         decorateFactionCell(cell, cx, cy);
+        decorateHomeCell(cell, cx, cy);
         grid.appendChild(cell);
       }
     }
@@ -5231,6 +5265,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     }
 
     document.getElementById("wmapLegend").innerHTML = `
+      <span><i style="background:#e8efdc;border-color:#fff"></i>Safehouse</span>
       <span><i style="background:#14210f"></i>Safe/Low</span>
       <span><i style="background:#241f10"></i>Moderate</span>
       <span><i style="background:#300c0c"></i>High danger</span>
@@ -6311,6 +6346,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   document.getElementById("wmapPanE").addEventListener("click", () => panMap(1, 0));
   document.getElementById("wmapPanW").addEventListener("click", () => panMap(-1, 0));
   document.getElementById("wmapRecenter").addEventListener("click", recenterMap);
+  document.getElementById("wmapHomeBtn").addEventListener("click", () => jumpToMapCoords(0, 0));
   document.getElementById("wmapJumpBtn").addEventListener("click", () => {
     const x = parseInt(document.getElementById("wmapJumpX").value, 10);
     const y = parseInt(document.getElementById("wmapJumpY").value, 10);
