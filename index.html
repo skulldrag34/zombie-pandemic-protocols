@@ -2998,7 +2998,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return out;
   }
   function newFactionRecord(id, site) {
-    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0, strength: FACTION_STRENGTH_START, knowsBase: false, brokenMs: 0, assaultCdMs: 0, timesBroken: 0, lastClash: null };
+    return { x: site.x, y: site.y, standing: FACTIONS[id].start, discovered: false, spendUsed: 0, giftUsed: 0, spendBank: 0, windowEnd: 0, fragReadyAt: 0, jobs: 0, radius: FACTION_TERRITORY, growMs: 0, strength: FACTION_STRENGTH_START, knowsBase: false, brokenMs: 0, assaultCdMs: 0, timesBroken: 0, lastClash: null, contractPosted: false };
   }
   function buildFactions(seed, setting) {
     const sites = factionSites(seed, setting);
@@ -3034,6 +3034,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       f.brokenMs = num(r.brokenMs, 0, BROKEN_MS, 0);
       f.assaultCdMs = num(r.assaultCdMs, 0, ASSAULT_COOLDOWN_MS, 0);
       f.timesBroken = Math.round(num(r.timesBroken, 0, 1000, 0));
+      f.contractPosted = r.contractPosted === true;
       f.lastClash = r.lastClash && FACTIONS[r.lastClash.vs] ? { vs: r.lastClash.vs, won: r.lastClash.won === true } : null;
     });
     // A hand-edited save could claim overlapping territories: shrink the later one until they fit.
@@ -3054,7 +3055,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         windowLeftMs: f.windowEnd > now ? f.windowEnd - now : 0, fragLeftMs: f.fragReadyAt > now ? f.fragReadyAt - now : 0, jobs: f.jobs,
         radius: f.radius, growMs: Math.round(f.growMs), strength: Math.round(f.strength * 100) / 100, knowsBase: !!f.knowsBase,
         brokenMs: Math.round(f.brokenMs || 0), assaultCdMs: Math.round(f.assaultCdMs || 0), timesBroken: f.timesBroken || 0,
-        lastClash: f.lastClash ? { vs: f.lastClash.vs, won: !!f.lastClash.won } : null
+        lastClash: f.lastClash ? { vs: f.lastClash.vs, won: !!f.lastClash.won } : null,
+        contractPosted: !!f.contractPosted
       };
     });
     return out;
@@ -3643,7 +3645,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const facId = sector.factionHq;
     if (facId && factionRefuses(facId)) return;
     if (Math.random() < (facId ? FACTION_JOB_CHANCE : VENDOR_QUEST_CHANCE)) {
-      const q = facId && contractEligible(facId) && Math.random() < CONTRACT_CHANCE ? makeContract(facId)
+      // A faction's first eligible job is always a contract; after that, CONTRACT_CHANCE applies.
+      const isContract = !!facId && contractEligible(facId) && (!s.factions[facId].contractPosted || Math.random() < CONTRACT_CHANCE);
+      if (isContract) s.factions[facId].contractPosted = true;
+      const q = isContract ? makeContract(facId)
         : generateVendorQuest(facId && factionState(facId) === "Wary");   // Wary factions only trust you with supply runs
       if (facId) { q.factionId = facId; q.rewardRepGain = 0; }
       s.vendorQuests[key] = q;
