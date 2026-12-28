@@ -87,7 +87,9 @@ const atHq = (w, id) => { const f = F(w).all()[id]; F(w).teleport(f.x, f.y); };
     const st0 = j.strength;
     F(w).advance(3600000);
     c.ok(j.strength === st0 && j.radius >= 2, 'no strength recovery while broken');
+    const rnd3h = w.Math.random; w.Math.random = () => 0.999;   // keep the hourly feud roll out of the strength check
     F(w).advance(2 * 3600000);
+    w.Math.random = rnd3h;
     c.ok(j.brokenMs === 0 && Math.abs(j.strength - 20) < 0.05 && j.standing === -30 && F(w).stateOf('jackals') === 'Wary' && j.radius === 2, 'after 3 hours of play they regroup: strength 20, Wary, territory 2');
     c.ok(/have regrouped at the Tire Yard Fort/.test(logText(w)) && F(w).territoryAt(j.x + 1, j.y) !== null, 'with a log line, and their territory is back');
   }

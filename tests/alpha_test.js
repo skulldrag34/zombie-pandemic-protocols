@@ -63,15 +63,15 @@ async function forceAttack(w, rnd) { w.Math.random = () => rnd; fastForward(w, 1
 
   console.log('Alpha-directed hordes (Medium: base level 2)');
   const away = { x: 5, y: 5, visited: ['0,0', '5,5'], turns: 20, barricadeLevel: 5, builtRooms: ['armory'] };
-  for (const [n, lvl] of [[1, 3], [4, 3], [8, 4]]) {
+  for (const [n, lvl] of [[1, 2], [4, 3], [8, 7]]) {
     s = await session(baseSave(Object.assign({ claimedBlocks: blocks(n), alpha: { name: 'The Iron Deacon', quietMs: 0 } }, away)));
     await forceAttack(s.window, 0);
     const lg = logText(s.window);
-    c.ok(lg.includes(`The Iron Deacon's pack (level ${lvl}, 2)`), `${n} claimed block(s): escalation gives a level ${lvl} pack of normal size 2`);
+    c.ok(lg.includes(`The Iron Deacon's pack (level ${lvl}, 2)`), `${n} claimed block(s): compound size and escalation give a level ${lvl} pack of normal size 2`);
     done(s);
   }
 
-  s = await session(baseSave(Object.assign({ claimedBlocks: blocks(8), alpha: { name: 'The Iron Deacon', quietMs: 0 } }, away)));
+  s = await session(baseSave(Object.assign({ claimedBlocks: blocks(4), alpha: { name: 'The Iron Deacon', quietMs: 0 } }, away)));
   const before = scrap(s.window);
   await forceAttack(s.window, 0);
   c.ok(/was repelled/.test(logText(s.window)) && scrap(s.window) - before === 8, `repelled Alpha salvage is x1.5 (5 -> ${scrap(s.window) - before})`);
@@ -95,7 +95,7 @@ async function forceAttack(w, rnd) { w.Math.random = () => rnd; fastForward(w, 1
 
   s = await session(baseSave({ claimedBlocks: blocks(1), alpha: { name: 'The Iron Deacon', quietMs: 0 }, turns: 20, hp: 5000, baseMaxHp: 5000 }));
   await forceAttack(s.window, 0);
-  c.ok(!hidden(s.window, 'combatOverlay') && $(s.window, 'combatLog').textContent.includes("The Iron Deacon's pack (level 3, 2)"), 'at the Safehouse, the player fights the Alpha pack directly');
+  c.ok(!hidden(s.window, 'combatOverlay') && $(s.window, 'combatLog').textContent.includes("The Iron Deacon's pack (level 2, 2)"), 'at the Safehouse, the player fights the Alpha pack directly');
   done(s);
 
   console.log('UI');

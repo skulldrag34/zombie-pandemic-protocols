@@ -186,9 +186,9 @@ async function session(saveObj) {
   // ---------- D: leaks and the double-agent defense on Alpha attacks ----------
   console.log('D) Alpha attack levels: leaks and double agents');
   {
-    // Pinned 0.01 on Medium: base level 2, escalation 1 adds +1 -> 3.
+    // Pinned 0.01 on Medium: base level 2, escalation 1 adds +1 -> 3 (from the second claimed block).
     const attackLevel = async (o) => {
-      const s = await session(alphaSave(o));
+      const s = await session(alphaSave(Object.assign({ claimedBlocks: { '1,0': { postedCompanionId: null }, '0,1': { postedCompanionId: null } } }, o)));
       pin(s.window, 0.01); fastForward(s.window, 95000); await settle(s.window);
       const lvl = parseInt($(s.window, 'zLevel').textContent, 10);
       const sv = await captureSave(s.window);

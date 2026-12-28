@@ -18,8 +18,8 @@ Roster (5, one traveler) · World Map · Compound Expansion (8 blocks) · Fitnes
 |---|---|---|---|
 | 1 | **"No more Safehouse upgrades" after a defense upgrade + repair** (player report) | **OPEN** | Could not reproduce in any sequence tested: barricade→barricade, repair→barricade, barricade→repair, all followed by checks of every other build option. **Need the player's save file from the moment it happens** (SAVE GAME button). Two by-design behaviors can look like it: only one project runs at a time, and each barricade tier costs more. Note: the new queue validation removes one plausible cause (a malformed/clock-skewed queue) but is not a confirmed fix for this report. |
 | 2 | Repairs grant no XP | **DONE** | Repairs now grant `max(5, round(ms/1500))` like every other build (7-33 XP). The repair queue stores its duration; older saves without it get the 10s minimum. Covered by `quickwins_test.js`. |
-| 3 | Interactive (player-present) Safehouse defense never damages integrity | OPEN (design) | Only auto-resolved attacks do. Decide whether winning at home should cost a small amount. |
-| 4 | Safehouse attack levels (max 5) don't scale to the danger ceiling of 10 | OPEN (design) | Late-game bases are only ever attacked by levels 1–5. Needs a rule tied to something (claimed blocks? barricade level? days survived?). |
+| 3 | Interactive (player-present) Safehouse defense never damages integrity | **DONE** | Winning costs 0/5/10 integrity by how far the defenses fall short; fleeing sends the horde at the base. `safehouse_threat_test.js`. |
+| 4 | Safehouse attack levels (max 5) don't scale to the danger ceiling of 10 | **DONE** | Levels follow claimed blocks (home cap 8), plus hourly Alpha sieges at 6+ blocks. |
 | 5 | Guard XP from defense events verified by code review only | **DONE** | Now tested deterministically (pin `Math.random`, fast-forward past the 90s check): repelled +level x4, overrun victim +level x3, others +level x2, fallen guard removed. `quickwins_test.js`. |
 | 6 | Quest reward "premium item" is a flat 25% per turn-in | OPEN (tuning) | Watch in playtesting; consider pity timer. |
 

@@ -202,7 +202,13 @@ Harness lessons that cost time before:
 - Emerges once, when the first claimed block completes (or on the first tick after loading a save that already has one). State: `s.alpha = { name, quietMs, intel, leak, detectMs, sabotageMs, agentMs }` or `null`; saved as `alpha`, sanitized and clamped on load.
 - Name: `The <ADJ> <TITLE>` from `ALPHA_ADJECTIVES` x `ALPHA_TITLES`, seeded by `hash(7,7,seed)`.
 - Quiet period `ALPHA_QUIET_MS` = 10 min of play time (tick gaps capped at 5s, so time away does not count).
-- Escalation = 1 + (claimed >= 4) + (claimed >= 8). Active Alpha: attack chance x`ALPHA_ATTACK_CHANCE_MULT` (1.25), level + `ALPHA_LEVEL_BONUS[esc]` ([_,1,1,2]), horde size unchanged, repelled salvage x`ALPHA_SCRAP_MULT` (1.5). Flavor lines per escalation in `ALPHA_FLAVOR`.
+- Escalation = 1 + (claimed >= 4) + (claimed >= 8). Active Alpha: attack chance x`ALPHA_ATTACK_CHANCE_MULT` (1.25), level + `ALPHA_LEVEL_BONUS[esc]` ([_,1,1,2]; none at 1 block), horde size unchanged, repelled salvage x`ALPHA_SCRAP_MULT` (1.5). Flavor lines per escalation in `ALPHA_FLAVOR`.
+
+## Late-game Safehouse threat
+- **Attack level** (`homeAttackLevel`): severity base + `COMPOUND_LEVEL_BONUS[blocks]` (+1 at 5-6, +2 at 7, +3 at 8; applies with or without an Alpha) + the Alpha's bonus (from 2 blocks; none at the first block), capped at `HOME_LEVEL_CAP` 8. Then leaked intel (max `HOME_LEAK_CAP` 10), then the double agent's -1.
+- **Sieges** (`tickSiege`): every 60 min of play with 6+ blocks and an active Alpha; warning at 3 min. Horde +2 (+1 on Nightmare), max 5. Held (away or in person): 25 XP x level, double salvage, +1 intel. Breached: ordinary losses. A faction raid pushes a siege due within 10 min back to 10. Losing eligibility resets the hour. State: `siegeMs`, `siegeWarned` (saved).
+- **In person:** a win costs 0 / 5 / 10 integrity when Safehouse Defense meets the threat / falls short / is under half. Fleeing sends the zombies still standing against the defenses (`autoResolveSafehouseEvent`). Faction raids are unchanged.
+- **Forecast** (`homeForecast`): exact odds on the Safehouse Defense card; must mirror `rollSafehouseHorde`.
 
 ## Alpha (Phase 2: turned recruits and double agents)
 All timers are play time (accumulated in `tickAlpha`, paused during combat), stored on `s.alpha` so they survive save/load.

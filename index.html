@@ -985,6 +985,15 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   const ALPHA_ATTACK_CHANCE_MULT = 1.25;
   const ALPHA_LEVEL_BONUS = [0, 1, 1, 2];          // indexed by escalation 1..3
   const ALPHA_SCRAP_MULT = 1.5;
+  const ALPHA_LEVEL_MIN_BLOCKS = 2;                // a first-block base faces ordinary levels
+  // --- LATE-GAME HOME THREAT: attack levels follow claimed blocks; the Alpha lays siege to large compounds ---
+  const COMPOUND_LEVEL_BONUS = [0, 0, 0, 0, 0, 1, 1, 2, 3];   // indexed by claimed blocks, on top of the Alpha's bonus
+  const HOME_LEVEL_CAP = 8, HOME_LEAK_CAP = 10;    // only leaked intel pushes a home attack past 8
+  const SIEGE_MIN_BLOCKS = 6;
+  const SIEGE_MS = 60 * 60 * 1000, SIEGE_WARN_MS = 3 * 60 * 1000, SIEGE_RAID_DELAY_MS = 10 * 60 * 1000;   // play time
+  const SIEGE_EXTRA = 2, SIEGE_EXTRA_NIGHTMARE = 1, SIEGE_MAX_COUNT = 5;
+  const SIEGE_XP_PER_LEVEL = 25, SIEGE_SCRAP_MULT = 2, SIEGE_INTEL = 1;
+  const HOME_WIN_DAMAGE_SHORT = 5, HOME_WIN_DAMAGE_WEAK = 10;   // integrity lost when you win in person but the defenses fell short / under half
   // Alpha Phase 2: turned recruits and double agents. All timers count play time only (tickAlpha dt).
   const TURNED_CHANCE = [0, 0.10, 0.15, 0.20];          // indexed by escalation 1..3; only recruits made after emergence
   const TRAITOR_DETECT_MS = 180000;                     // one detection roll per hidden traitor per 3 min of play
@@ -2167,7 +2176,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       vendorRep: {},
       totalVendorQuestsCompleted: 0,
       autoHealCompanions: true,
-      traitorsDefeated: 0, doubleAgentsTurned: 0, alphaKills: 0, alphaRespawnMs: 0, lastAlphaName: null,
+      traitorsDefeated: 0, doubleAgentsTurned: 0, alphaKills: 0, alphaRespawnMs: 0, lastAlphaName: null, siegeMs: SIEGE_MS, siegeWarned: false,
       lastCompanionHealTick: Date.now(),
       safehouseIntegrity: MAX_SAFEHOUSE_INTEGRITY,
       lastSafehouseRepairTick: Date.now(),
@@ -2457,7 +2466,9 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       s.lastSafehouseRepairTick = now;
     }
 
+    const siegeDt = Math.max(0, Math.min(5000, now - (s.lastAlphaTick || now)));   // play time only, like tickAlpha
     tickAlpha(now);
+    tickSiege(now, siegeDt);
     tickFactions(now);
     checkSafehouseEvent(now);
   }
@@ -2664,6 +2675,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     render();
   }
   window.__zpAlpha3 = { lairFor: (seed, k) => lairFor(seed, k), bossHp: () => alphaBossHp(), fight: ALPHA_FIGHT, nextName: () => nextAlphaName() };   // test hook
+  window.__zpHome = {   // test hook
+    state: () => s, forecast: siege => homeForecast(siege), level: (base, alpha) => homeAttackLevel(base, alpha), roll: (alpha, siege) => rollSafehouseHorde(alpha, siege),
+    tickSiege: dt => { tickSiege(Date.now(), dt); render(); }, fight: (l, n, alpha, siege) => { startSafehouseDefenseCombat(l, n, alpha, siege); render(); },
+    auto: (l, n, alpha, siege) => { autoResolveSafehouseEvent(l, n, alpha, siege); render(); }, flee: () => attemptFlee(), raid: id => { launchRaid(id); render(); }
+  };
   window.__zpFactions = {   // test hook
     all: () => s.factions, defs: FACTIONS, sets: FACTION_SETS, sites: (seed, setting) => factionSites(seed, setting), pz: seed => patientZeroFor(seed),
     stateOf: id => factionState(id), stateFor: v => factionStateFor(v), territoryAt: (x, y) => factionTerritoryAt(x, y), sector: (x, y) => sectorAt(x, y),
@@ -2774,6 +2790,44 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     tickTraitors(dt);
   }
 
+  // --- SIEGES ---
+  function siegeEligible() { return alphaActive() && claimedCount() >= SIEGE_MIN_BLOCKS; }
+  function tickSiege(now, dt) {
+    if (!siegeEligible()) {
+      if (s.siegeWarned) addLog("The siege is called off. The packs drift apart.", "story");
+      s.siegeMs = SIEGE_MS; s.siegeWarned = false;
+      return;
+    }
+    s.siegeMs = Math.max(0, s.siegeMs - dt);
+    if (!s.siegeWarned && s.siegeMs <= SIEGE_WARN_MS) {
+      s.siegeWarned = true;
+      addLog(`SIEGE WARNING: ${s.alpha.name} is massing its packs outside your compound. They strike in about ${Math.max(1, Math.ceil(s.siegeMs / 60000))} min. Get home, or trust your guards.`, "combat");
+      playSfx("safehouse_alarm");
+    }
+    if (s.siegeMs <= 0 && !s.combat && !s.dead) launchSiege(now);
+  }
+  function launchSiege(now) {
+    s.siegeMs = SIEGE_MS; s.siegeWarned = false;
+    s.lastSafehouseCheck = now;   // no ordinary attack right behind it
+    const hz = rollSafehouseHorde(true, true);
+    if (s.x === 0 && s.y === 0) startSafehouseDefenseCombat(hz.level, hz.count, true, true);
+    else autoResolveSafehouseEvent(hz.level, hz.count, true, true);
+  }
+  // A faction raid pushes a siege that is close behind it back.
+  function delaySiegeAfterRaid() {
+    if (!siegeEligible() || s.siegeMs >= SIEGE_RAID_DELAY_MS) return;
+    s.siegeMs = SIEGE_RAID_DELAY_MS;
+    if (s.siegeWarned) addLog("The raid scatters the massing packs. The siege will come later.", "story");
+    s.siegeWarned = false;
+  }
+  function siegeHeld(level) {
+    const scrap = Math.round((5 + Math.floor(Math.random() * 10)) * SIEGE_SCRAP_MULT), xp = level * SIEGE_XP_PER_LEVEL;
+    addScrap(scrap);
+    if (s.alpha) s.alpha.intel += SIEGE_INTEL;
+    addLog(`THE SIEGE IS BROKEN. +${xp} XP, +${scrap} Scrap Metal, +${SIEGE_INTEL} Alpha intel.`, "build");
+    gainXp(xp);
+  }
+
   function emergeAlpha() {
     s.alpha = sanitizeAlpha({ name: nextAlphaName(), quietMs: ALPHA_QUIET_MS });
     s.lastAlphaName = s.alpha.name;
@@ -2802,22 +2856,52 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     else autoResolveSafehouseEvent(hz.level, hz.count, hz.alpha);
   }
 
+  function alphaLevelBonus() { return claimedCount() >= ALPHA_LEVEL_MIN_BLOCKS ? ALPHA_LEVEL_BONUS[alphaEscalation()] : 0; }
+  function compoundLevelBonus() { return COMPOUND_LEVEL_BONUS[Math.min(claimedCount(), COMPOUND_LEVEL_BONUS.length - 1)]; }
+  // Final level of a home attack from its base roll: compound size and Alpha up to the cap, then leaked intel, then the double agent.
+  function homeAttackLevel(base, alpha) {
+    let level = Math.min(HOME_LEVEL_CAP, base + compoundLevelBonus() + (alpha ? alphaLevelBonus() : 0));
+    if (alpha) {
+      level = Math.min(HOME_LEAK_CAP, level + (s.alpha.leak || 0));
+      const da = doubleAgent();
+      if (da && da.mode === "guard") level = Math.max(1, level - DOUBLE_AGENT_LEVEL_REDUCTION);
+    }
+    return level;
+  }
+  function siegeCount(count) { return Math.min(SIEGE_MAX_COUNT, count + (s.settings.severity === "Nightmare" ? SIEGE_EXTRA_NIGHTMARE : SIEGE_EXTRA)); }
+  // What the next home attack looks like, and the chance the defenses hold it without you. Mirrors rollSafehouseHorde.
+  function homeForecast(siege) {
+    const alpha = siege || alphaActive();
+    const range = SEVERITY_SAFEHOUSE_LEVEL_RANGE[s.settings.severity] || [2, 3];
+    const base = SEVERITY_SAFEHOUSE_COUNT[s.settings.severity] || 2;
+    const defense = computeDerived().safehouseDefense;
+    const levels = [range[0], range[1]].map(l => homeAttackLevel(l, alpha));
+    const sizes = [[-1, 0.7 * 0.2], [0, 0.7 * 0.8 + 0.3 * 0.2], [1, 0.3 * 0.8]].map(([d, p]) => {
+      const n = Math.max(1, base + d);
+      return [siege ? siegeCount(n) : n, p];
+    });
+    let hold = 0;
+    levels.forEach(l => sizes.forEach(([n, p]) => { if (defense >= l * 10 * n) hold += p / 2; }));
+    const span = (a, b) => a === b ? `${a}` : `${a}-${b}`;
+    const lo = sizes[0][0], hi = sizes[2][0];
+    return { levels: span(levels[0], levels[1]), count: span(lo, hi), hi, threat: span(levels[0] * 10 * lo, levels[1] * 10 * hi), hold: Math.round(hold * 100) };
+  }
+
   // Level/size of a Safehouse horde. Alpha-directed hordes gain levels by escalation (Option B: +1/+1/+2, no size bump).
-  function rollSafehouseHorde(alpha) {
+  function rollSafehouseHorde(alpha, siege) {
     const range = SEVERITY_SAFEHOUSE_LEVEL_RANGE[s.settings.severity] || [2, 3];
     let level = range[0] + Math.floor(Math.random() * (range[1] - range[0] + 1));
     const baseCount = SEVERITY_SAFEHOUSE_COUNT[s.settings.severity] || 2;
-    const count = Math.max(1, baseCount + (Math.random() < 0.3 ? 1 : 0) - (Math.random() < 0.2 ? 1 : 0));
+    let count = Math.max(1, baseCount + (Math.random() < 0.3 ? 1 : 0) - (Math.random() < 0.2 ? 1 : 0));
+    if (siege) count = siegeCount(count);
+    level = homeAttackLevel(level, alpha);
     if (alpha) {
-      level += ALPHA_LEVEL_BONUS[alphaEscalation()];
       if (s.alpha.leak > 0) {
-        level += s.alpha.leak;
         addLog(`Leaked intel guides ${s.alpha.name}'s pack straight to your weak points (+${s.alpha.leak} level${s.alpha.leak > 1 ? "s" : ""}).`, "combat");
         s.alpha.leak = 0;
       }
       const da = doubleAgent();
       if (da && da.mode === "guard") {
-        level = Math.max(1, level - DOUBLE_AGENT_LEVEL_REDUCTION);
         addLog(`${da.name}'s false reports send part of the pack the wrong way (-${DOUBLE_AGENT_LEVEL_REDUCTION} level).`, "build");
       }
     }
@@ -2829,20 +2913,24 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     return lines[Math.floor(Math.random() * lines.length)];
   }
 
-  function startSafehouseDefenseCombat(level, count, alpha) {
+  function startSafehouseDefenseCombat(level, count, alpha, siege) {
     combatSubTab = null;
     const queue = [];
     for (let i = 1; i < count; i++) queue.push({ level });
     const first = spawnZombie(level);
     s.combat = Object.assign({ queue, startX: s.x, startY: s.y, log: [], isBoss: false, isSafehouseDefense: true }, first);
     s.combat.isAlpha = !!alpha;
+    s.combat.isSiege = !!siege;
+    const threat = level * 10 * count, defense = computeDerived().safehouseDefense;
+    s.combat.homeDamage = defense >= threat ? 0 : defense >= threat * 0.5 ? HOME_WIN_DAMAGE_SHORT : HOME_WIN_DAMAGE_WEAK;
     applyHesitation();
-    if (alpha) combatLog(`SAFEHOUSE UNDER ATTACK! ${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()}.`);
+    if (siege) combatLog(`SIEGE! ${s.alpha.name}'s packs (level ${level}, ${count}) ${alphaFlavor()}.`);
+    else if (alpha) combatLog(`SAFEHOUSE UNDER ATTACK! ${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()}.`);
     else combatLog(`SAFEHOUSE UNDER ATTACK! A level ${level} horde (${count}) breaches the barricade.`);
     playSfx("safehouse_alarm");
   }
 
-  function autoResolveSafehouseEvent(level, count, alpha) {
+  function autoResolveSafehouseEvent(level, count, alpha, siege) {
     const derived = computeDerived();
     const defense = derived.safehouseDefense;
     const threat = level * 10 * count;
@@ -2850,7 +2938,11 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     if (defense < threat * 0.5) outcome = "overrun";
     else if (defense < threat) outcome = "barely";
 
-    if (outcome === "repelled") {
+    if (siege && outcome === "repelled") {
+      addLog(`Siege report: ${s.alpha.name}'s packs (level ${level}, ${count}) ${alphaFlavor()} &mdash; and your defenses held.`, "build");
+      siegeHeld(level);
+      guardsAfterAttack(outcome, level);
+    } else if (outcome === "repelled") {
       const reward = Math.round((5 + Math.floor(Math.random() * 10)) * (alpha ? ALPHA_SCRAP_MULT : 1));
       addScrap(reward);
       if (alpha) addLog(`Safehouse alert: ${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()} &mdash; and was repelled. Salvaged ${reward} Scrap Metal from the wreckage.`, "build");
@@ -2866,7 +2958,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const structDmg = dmgRange[0] + Math.floor(Math.random() * (dmgRange[1] - dmgRange[0] + 1));
       s.safehouseIntegrity = Math.max(0, s.safehouseIntegrity - structDmg);
       const who = alpha ? `${s.alpha.name}'s pack (level ${level}, ${count}) ${alphaFlavor()}, then` : `a level ${level} horde (${count})`;
-      addLog(`Safehouse alert: ${who} ${outcome === "overrun" ? "overran" : "breached"} the barricade while you were away. Lost ${scrapLoss} Scrap Metal, $${cashLoss}, and ${structDmg} structural integrity.`, "combat");
+      addLog(`${siege ? "Siege report" : "Safehouse alert"}: ${who} ${outcome === "overrun" ? "overran" : "breached"} the barricade while you were away. Lost ${scrapLoss} Scrap Metal, $${cashLoss}, and ${structDmg} structural integrity.`, "combat");
       playSfx("safehouse_alarm");
       guardsAfterAttack(outcome, level);
     }
@@ -3207,6 +3299,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
   function raidLevel(id) { return Math.max(1, Math.round(raidThreat(id) / RAID_THREAT_PER_LEVEL)); }
   function launchRaid(id) {
     s.raidCooldownMs = RAID_COOLDOWN_MS;
+    delaySiegeAfterRaid();
     if (s.x === 0 && s.y === 0) startRaidCombat(id);
     else autoResolveRaid(id);
   }
@@ -4126,10 +4219,15 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
         return;
       }
       const isSafehouseDefense = s.combat.isSafehouseDefense;
-      const wasAlphaPack = !!s.combat.isAlpha;
+      const wasAlphaPack = !!s.combat.isAlpha, wasSiege = !!s.combat.isSiege, homeDamage = s.combat.homeDamage || 0, homeLevel = s.combat.level;
       s.combat = null;
       if (isSafehouseDefense) addLog("The horde is destroyed. Safehouse successfully defended!", "build");
-      if (isSafehouseDefense && wasAlphaPack && s.alpha && Math.random() < ALPHA_PACK_INTEL_CHANCE) {
+      if (isSafehouseDefense && homeDamage > 0) {
+        s.safehouseIntegrity = Math.max(0, s.safehouseIntegrity - homeDamage);
+        addLog(`The defenses weren't strong enough to keep them off the walls. -${homeDamage} structural integrity.`, "combat");
+      }
+      if (wasSiege) siegeHeld(homeLevel);
+      else if (isSafehouseDefense && wasAlphaPack && s.alpha && Math.random() < ALPHA_PACK_INTEL_CHANCE) {
         s.alpha.intel += 1;
         addLog(`You track a straggler from the pack back toward ${s.alpha.name}'s ground. Alpha intel: ${s.alpha.intel}.`, "story");
       }
@@ -4176,8 +4274,10 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       patrolWitness();
       assaultLost(false);
       const raidFled = s.combat.isRaid ? s.combat.patrol : null;
+      const homeFled = s.combat.isSafehouseDefense && !raidFled ? { level: s.combat.level, count: s.combat.queue.length + 1, alpha: s.combat.isAlpha && !!s.alpha, siege: s.combat.isSiege && !!s.alpha } : null;
       s.x = s.combat.startX; s.y = s.combat.startY; s.combat = null;
       if (raidFled) { addLog(`With you gone, the ${FACTIONS[raidFled].name} raiders turn on the Safehouse defenses.`, "combat"); autoResolveRaid(raidFled); }
+      if (homeFled) { addLog(`With you gone, the ${homeFled.count > 1 ? `remaining ${homeFled.count} zombies turn` : "last zombie turns"} on the Safehouse defenses.`, "combat"); autoResolveSafehouseEvent(homeFled.level, homeFled.count, homeFled.alpha, homeFled.siege); }
       s.fleeSuccesses += 1;
       checkAchievements();
       render(); return;
@@ -4627,7 +4727,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       safehouseIntegrity: s.safehouseIntegrity,
       alpha: s.alpha,
       traitorsDefeated: s.traitorsDefeated, doubleAgentsTurned: s.doubleAgentsTurned,
-      alphaKills: s.alphaKills || 0, alphaRespawnMs: s.alphaRespawnMs || 0, lastAlphaName: s.lastAlphaName || null,
+      alphaKills: s.alphaKills || 0, alphaRespawnMs: s.alphaRespawnMs || 0, lastAlphaName: s.lastAlphaName || null, siegeMs: Math.round(s.siegeMs), siegeWarned: !!s.siegeWarned,
       factions: serializeFactions(), escortMoves: s.escortMoves || 0, patrolKills: s.patrolKills || 0, raidCooldownMs: Math.round(s.raidCooldownMs || 0), raidsRepelled: s.raidsRepelled || 0, feudMs: Math.round(s.feudMs || 0), contractsDone: s.contractsDone || 0,
       craftQueue: s.craftQueue, buildQueue: s.buildQueue,
       kills: s.kills, turns: s.turns, deathCount: s.deathCount,
@@ -4802,6 +4902,8 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     fresh.alphaRespawnMs = Math.min(ALPHA_SUCCESSOR_MS, Number.isFinite(Number(data.alphaRespawnMs)) ? Math.max(0, Math.floor(Number(data.alphaRespawnMs))) : 0);
     fresh.lastAlphaName = typeof data.lastAlphaName === "string" ? data.lastAlphaName.slice(0, 40) : null;
     fresh.doubleAgentsTurned = nonNegInt(data.doubleAgentsTurned);
+    fresh.siegeMs = Number.isFinite(data.siegeMs) ? Math.max(0, Math.min(SIEGE_MS, data.siegeMs)) : SIEGE_MS;
+    fresh.siegeWarned = data.siegeWarned === true && fresh.siegeMs <= SIEGE_WARN_MS;
     fresh.lastAlphaTick = Date.now();
     fresh.log = [];
     s = fresh;
@@ -5622,7 +5724,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
       const quiet = s.alpha.quietMs > 0 ? ` &middot; quiet for ~${Math.ceil(s.alpha.quietMs / 60000)}m` : "";
       const aKey = alphaArtKey(s.alpha.name);
       alphaCard.innerHTML = (aKey ? `<div class="art-row"><i class="item-art alpha-thumb ${ALPHA_ART_CLASS[aKey]}" role="img" aria-label="${s.alpha.name}" data-alpha-art="${aKey}"></i><div class="art-body">` : "") + `<div class="title" style="color:var(--blood);">ALPHA ACTIVE: ${s.alpha.name} &middot; Escalation ${alphaEscalation()}${quiet}</div>
-        <div class="desc">Its packs raid the compound (level +${ALPHA_LEVEL_BONUS[alphaEscalation()]}, more often, 1.5&times; salvage when repelled). Escalation rises at 4 and 8 claimed blocks.</div>
+        <div class="desc">Its packs raid the compound (level +${alphaLevelBonus()}, more often, 1.5&times; salvage when repelled). Escalation rises at 4 and 8 claimed blocks. From ${SIEGE_MIN_BLOCKS} blocks it lays siege once an hour.</div>
         <div class="req-list">Survivors recruited from now on may be its spies (${Math.round(TURNED_CHANCE[alphaEscalation()] * 100)}% at this escalation). Perception helps you spot them.</div>
         <div class="req-list">Alpha intel: ${s.alpha.intel || 0}${doubleAgent() ? ` &middot; double agent: ${doubleAgent().name}${doubleAgent().mode === "guard" ? " (attacks -1 level)" : " (traveling &mdash; no defense effect)"}` : ""}${s.alpha.leak > 0 ? ` &middot; <span style="color:var(--blood);">leaked intel: next attack +${s.alpha.leak} level${s.alpha.leak > 1 ? "s" : ""}</span>` : ""}</div>`;
       const a = s.alpha, busy = !!(s.combat || s.dead);
@@ -5667,6 +5769,12 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     }
     const raidIds = Object.keys(s.factions || {}).filter(id => s.factions[id].knowsBase && factionState(id) === "Hostile");
     if (raidIds.length) barricadeBody += `<div class="req-list" id="raidRisk" style="color:var(--blood);">Raid risk: ${raidIds.map(id => `${FACTIONS[id].name} (threat ${Math.round(raidThreat(id))}${alliedAgainst(id) ? `, ${FACTIONS[alliedAgainst(id)].name} guards +${ALLIED_RAID_DEFENSE}` : ""})`).join(", ")}${s.raidCooldownMs > 0 ? ` &middot; next raid possible in ${Math.ceil(s.raidCooldownMs / 60000)} min` : ""}</div>`;
+    const fc = homeForecast(false);
+    barricadeBody += `<div class="req-list" id="homeForecast">Next attack: level ${fc.levels}, ${fc.count} zombie${fc.hi > 1 ? "s" : ""} (threat ${fc.threat}) &middot; your defenses hold ${fc.hold}% of the time without you</div>`;
+    if (siegeEligible()) {
+      const sg = homeForecast(true);
+      barricadeBody += `<div class="req-list" id="siegeForecast" style="color:${s.siegeWarned ? "var(--blood)" : "var(--amber)"};">${s.siegeMs <= 0 ? "SIEGE any moment" : `${s.siegeWarned ? "SIEGE" : "Siege"} in ${Math.ceil(s.siegeMs / 60000)} min`}: level ${sg.levels}, ${sg.count} zombies (threat ${sg.threat}) &middot; holds ${sg.hold}% without you</div>`;
+    }
     defenseCard.innerHTML = barricadeBody;
     list.appendChild(defenseCard);
     const barricadeBtn = document.getElementById("btnBarricade");
@@ -5679,7 +5787,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const repairCost = safehouseRepairCost();
     const integrityPct = Math.round((s.safehouseIntegrity / MAX_SAFEHOUSE_INTEGRITY) * 100);
     let repairBody = `<div class="title" style="color:${s.safehouseIntegrity < MAX_SAFEHOUSE_INTEGRITY ? "var(--blood)" : "var(--toxic)"};">STRUCTURAL INTEGRITY: ${integrityPct}%</div>
-      <div class="desc">Damaged during unrepelled horde attacks. Below full integrity, Safehouse Defense is reduced. Guarding companions slowly repair it passively; you can also repair manually here.</div>`;
+      <div class="desc">Damaged when attackers get past your defenses, even if you win the fight in person (but far less). Below full integrity, Safehouse Defense is reduced. Guarding companions slowly repair it passively; you can also repair manually here.</div>`;
     if (s.safehouseIntegrity < MAX_SAFEHOUSE_INTEGRITY) {
       const canAfford = getScrap() >= repairCost.scrap;
       const disabled = !!s.buildQueue || !canAfford || s.x !== 0 || s.y !== 0;
@@ -5705,7 +5813,7 @@ window.ZP_ART = {"items":{"Bandage":"data:image/webp;base64,UklGRvokAABXRUJQVlA4
     const claimingNow = s.buildQueue && s.buildQueue.kind === "claim";
     const nClaimed = claimedCount();
     let compoundHtml = `<div class="title" style="color:var(--amber);">COMPOUND EXPANSION: ${nClaimed}/${MAX_CLAIMED_BLOCKS} blocks</div>
-      <div class="desc">Claim adjacent, scouted, low-danger sectors to grow your compound. Each block adds +${CLAIM_DEFENSE_BONUS} Defense and a slow Scrap Metal trickle, and can be staffed by a guarding roster member.</div>`;
+      <div class="desc">Claim adjacent, scouted, low-danger sectors to grow your compound. Blocks 5, 7 and 8 draw stronger attacks. Each block adds +${CLAIM_DEFENSE_BONUS} Defense and a slow Scrap Metal trickle, and can be staffed by a guarding roster member.</div>`;
 
     if (nClaimed > 0) {
       compoundHtml += `<div class="req-list" style="margin-top:6px;margin-bottom:2px;">CLAIMED BLOCKS:</div>`;
